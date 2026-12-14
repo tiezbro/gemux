@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="530" viewBox="0 0 1080 530" role="img" aria-labelledby="diagram-title diagram-desc">
+<title id="diagram-title">Which URL goes where</title><desc id="diagram-desc">The console and agent use local port 8788. In the Gemini web app running in Ego Lite, add the public HTTPS tool endpoint. It routes only the MCP path to local port 8787.</desc>
+<defs><marker id="inkArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#17243d"/></marker><marker id="subArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#445571"/></marker><marker id="softArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#61718c"/></marker><marker id="lineArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#71839f"/></marker><marker id="borderArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#d7e1ee"/></marker><marker id="blueArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#1559cd"/></marker><marker id="purpleArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#6841cf"/></marker><marker id="greenArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#087758"/></marker><marker id="goldArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#975209"/></marker><marker id="grayArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#405674"/></marker><marker id="redArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#ae3947"/></marker><marker id="tealArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#0b7181"/></marker></defs>
+<g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Arial, sans-serif">
+<rect x="1" y="1" width="1078" height="528" rx="26" fill="#fbfcff" stroke="#d8e1ed" stroke-width="1.5"/>
+<text x="38" y="46" text-anchor="start" font-size="19" font-weight="650" fill="#445571" >Who uses it</text>
+<text x="448" y="46" text-anchor="start" font-size="19" font-weight="650" fill="#445571" >The address to enter</text>
+<rect x="870" y="19" width="170" height="36" rx="18" fill="#f0f4fa" stroke="none" stroke-width="1.4"/>
+<text x="955" y="42.44" text-anchor="middle" font-size="16" font-weight="600" fill="#405674" >Same machine</text>
+<rect x="32" y="72" width="340" height="99" rx="18" fill="#eaf2ff" stroke="none" stroke-width="1.4"/>
+<circle cx="69" cy="121" r="20" fill="#1559cd"/>
+<text x="69" y="128" text-anchor="middle" font-size="20" font-weight="670" fill="#fff" >1</text>
+<text x="104" y="114" text-anchor="start" font-size="20" font-weight="650" fill="#1559cd" >Your browser</text>
+<text x="104" y="142" text-anchor="start" font-size="15.5" font-weight="460" fill="#445571" >Open the local console</text>
+<path d="M383 121 H425" stroke="#1559cd" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" fill="none" marker-end="url(#blueArrow)"/>
+<rect x="438" y="72" width="607" height="99" rx="17" fill="#fff" stroke="#d7e1ee" stroke-width="1.4"/>
+<text x="460" y="114" text-anchor="start" font-size="21" font-weight="590" fill="#17243d" font-family="SFMono-Regular, Menlo, Consolas, monospace">http://127.0.0.1:8788/</text>
+<text x="460" y="144" text-anchor="start" font-size="17" font-weight="480" fill="#445571" >Console root · local only</text>
+<rect x="32" y="195" width="340" height="99" rx="18" fill="#e4f6fa" stroke="none" stroke-width="1.4"/>
+<circle cx="69" cy="244" r="20" fill="#0b7181"/>
+<text x="69" y="251" text-anchor="middle" font-size="20" font-weight="670" fill="#fff" >2</text>
+<text x="104" y="237" text-anchor="start" font-size="20" font-weight="650" fill="#0b7181" >Upstream agent</text>
+<text x="104" y="265" text-anchor="start" font-size="15.5" font-weight="460" fill="#445571" >User-level MCP settings</text>
+<path d="M383 244 H425" stroke="#0b7181" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" fill="none" marker-end="url(#tealArrow)"/>
+<rect x="438" y="195" width="607" height="99" rx="17" fill="#fff" stroke="#d7e1ee" stroke-width="1.4"/>
+<text x="460" y="237" text-anchor="start" font-size="21" font-weight="590" fill="#17243d" font-family="SFMono-Regular, Menlo, Consolas, monospace">http://127.0.0.1:8788/upstream/mcp</text>
+<text x="460" y="267" text-anchor="start" font-size="17" font-weight="480" fill="#445571" >Streamable HTTP · separate credential per agent</text>
+<rect x="32" y="318" width="340" height="99" rx="18" fill="#f1edff" stroke="none" stroke-width="1.4"/>
+<circle cx="69" cy="367" r="20" fill="#6841cf"/>
+<text x="69" y="374" text-anchor="middle" font-size="20" font-weight="670" fill="#fff" >3</text>
+<text x="104" y="360" text-anchor="start" font-size="20" font-weight="650" fill="#6841cf" >Gemini in Ego Lite</text>
+<text x="104" y="388" text-anchor="start" font-size="15.5" font-weight="460" fill="#445571" >Connected Apps → Custom apps</text>
+<path d="M383 367 H425" stroke="#6841cf" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" fill="none" marker-end="url(#purpleArrow)"/>
+<rect x="438" y="318" width="607" height="99" rx="17" fill="#fff" stroke="#d7e1ee" stroke-width="1.4"/>
+<text x="460" y="360" text-anchor="start" font-size="21" font-weight="590" fill="#17243d" font-family="SFMono-Regular, Menlo, Consolas, monospace">https://mcp.example.com/mcp/&lt;secret&gt;</text>
+<text x="460" y="390" text-anchor="start" font-size="17" font-weight="480" fill="#445571" >Paste the full HTTPS URL from gemux · example only</text>
+<path d="M743 417 V444" stroke="#6841cf" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" fill="none" marker-end="url(#purpleArrow)"/>
+<rect x="438" y="450" width="607" height="54" rx="14" fill="#eae5fa" stroke="none" stroke-width="1.4"/>
+<text x="741" y="484" text-anchor="middle" font-size="19" font-weight="610" fill="#6841cf" >Forward /mcp/* only  →  127.0.0.1:8787</text>
+<text x="202" y="482" text-anchor="middle" font-size="18" font-weight="640" fill="#17243d" >Keep 8788 local</text>
+</g></svg>

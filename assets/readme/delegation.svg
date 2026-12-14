@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="563" viewBox="0 0 1080 563" role="img" aria-labelledby="diagram-title diagram-desc">
+<title id="diagram-title">How a delegation reaches the original conversation</title><desc id="diagram-desc">Gemini works in the caller’s checkout. Deliver directly when done. On a capability gap or confirmed outage, verify the old writer has stopped before the original caller takes over.</desc>
+<defs><marker id="inkArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#17243d"/></marker><marker id="subArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#445571"/></marker><marker id="softArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#61718c"/></marker><marker id="lineArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#71839f"/></marker><marker id="borderArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#d7e1ee"/></marker><marker id="blueArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#1559cd"/></marker><marker id="purpleArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#6841cf"/></marker><marker id="greenArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#087758"/></marker><marker id="goldArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#975209"/></marker><marker id="grayArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#405674"/></marker><marker id="redArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#ae3947"/></marker><marker id="tealArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#0b7181"/></marker></defs>
+<g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Arial, sans-serif">
+<rect x="1" y="1" width="1078" height="561" rx="26" fill="#fbfcff" stroke="#d8e1ed" stroke-width="1.5"/>
+<rect x="34" y="28" width="302" height="88" rx="16" fill="#1559cd" stroke="#1559cd" stroke-width="1.4"/>
+<text x="185" y="68" text-anchor="middle" font-size="22" font-weight="680" fill="#ffffff" >Your coding agent</text>
+<text x="185" y="95" text-anchor="middle" font-size="17" font-weight="450" fill="#ffffff" >Chooses what to delegate</text>
+<rect x="389" y="28" width="302" height="88" rx="16" fill="#6841cf" stroke="#6841cf" stroke-width="1.4"/>
+<text x="540" y="68" text-anchor="middle" font-size="22" font-weight="680" fill="#ffffff" >Gemini on the web</text>
+<text x="540" y="95" text-anchor="middle" font-size="17" font-weight="450" fill="#ffffff" >Does everything it can</text>
+<rect x="744" y="28" width="302" height="88" rx="16" fill="#f0f4fa" stroke="none" stroke-width="1.4"/>
+<text x="895" y="68" text-anchor="middle" font-size="22" font-weight="680" fill="#405674" >Same worktree</text>
+<text x="895" y="95" text-anchor="middle" font-size="17" font-weight="450" fill="#445571" >Branch, files and local edits</text>
+<path d="M342 72 H383" stroke="#1559cd" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" fill="none" marker-end="url(#blueArrow)"/>
+<path d="M697 72 H738" stroke="#6841cf" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" fill="none" marker-end="url(#purpleArrow)" marker-start="url(#purpleArrow)"/>
+<path d="M540 116 V146 H199 Q185 146 185 160 V178" stroke="#71839f" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" fill="none" marker-end="url(#lineArrow)"/>
+<path d="M540 146 H881 Q895 146 895 160 V178" stroke="#71839f" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" fill="none" marker-end="url(#lineArrow)"/>
+<path d="M540 146 V178" stroke="#71839f" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" fill="none" marker-end="url(#lineArrow)"/>
+<circle cx="540" cy="146" r="4" fill="#71839f"/>
+<rect x="34" y="184" width="302" height="86" rx="16" fill="#e3f7ef" stroke="none" stroke-width="1.4"/>
+<text x="185" y="223" text-anchor="middle" font-size="22" font-weight="680" fill="#087758" >Finished</text>
+<text x="185" y="250" text-anchor="middle" font-size="17" font-weight="450" fill="#445571" >Required checks passed</text>
+<rect x="389" y="184" width="302" height="86" rx="16" fill="#fff4df" stroke="none" stroke-width="1.4"/>
+<text x="540" y="223" text-anchor="middle" font-size="21" font-weight="680" fill="#975209" >Missing a capability</text>
+<text x="540" y="250" text-anchor="middle" font-size="16" font-weight="450" fill="#445571" >Gemini lists the remaining work</text>
+<rect x="744" y="184" width="302" height="86" rx="16" fill="#fff4df" stroke="none" stroke-width="1.4"/>
+<text x="895" y="223" text-anchor="middle" font-size="22" font-weight="680" fill="#975209" >Interrupted</text>
+<text x="895" y="250" text-anchor="middle" font-size="17" font-weight="450" fill="#445571" >The caller confirms the failure</text>
+<path d="M185 270 V326" stroke="#087758" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" fill="none" marker-end="url(#greenArrow)"/>
+<path d="M540 270 V294 Q540 302 548 302 H718" stroke="#975209" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" fill="none"/>
+<path d="M895 270 V294 Q895 302 887 302 H718 V326" stroke="#975209" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" fill="none" marker-end="url(#goldArrow)"/>
+<rect x="34" y="332" width="302" height="88" rx="16" fill="#087758" stroke="#087758" stroke-width="1.4"/>
+<text x="185" y="372" text-anchor="middle" font-size="22" font-weight="680" fill="#ffffff" >Direct delivery</text>
+<text x="185" y="399" text-anchor="middle" font-size="17" font-weight="450" fill="#ffffff" >No model call to rephrase it</text>
+<rect x="389" y="332" width="657" height="88" rx="16" fill="#1559cd" stroke="#1559cd" stroke-width="1.4"/>
+<text x="717.5" y="372" text-anchor="middle" font-size="22" font-weight="680" fill="#ffffff" >The original agent takes over</text>
+<text x="717.5" y="399" text-anchor="middle" font-size="17" font-weight="450" fill="#ffffff" >Confirm the old writer stopped. Check files, finish and verify.</text>
+<path d="M185 420 V443 Q185 451 193 451 H540" stroke="#087758" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" fill="none"/>
+<path d="M718 420 V443 Q718 451 710 451 H540" stroke="#1559cd" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" fill="none"/>
+<path d="M540 451 V475" stroke="#71839f" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" fill="none" marker-end="url(#lineArrow)"/>
+<rect x="180" y="481" width="720" height="56" rx="28" fill="#192b48" stroke="none" stroke-width="1.4"/>
+<text x="540" y="517" text-anchor="middle" font-size="19" font-weight="620" fill="#ffffff" >Return the result to the conversation that started the task</text>
+</g></svg>

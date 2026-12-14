@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="530" viewBox="0 0 1080 530" role="img" aria-labelledby="diagram-title diagram-desc">
+<title id="diagram-title">三个入口分别填在哪里</title><desc id="diagram-desc">管理页和上游 MCP 都在本机 8788。只有工具请求通过公开 HTTPS 入口到本机 8787。Ego Lite 里打开 Gemini 关联应用后填入 HTTPS 地址。</desc>
+<defs><marker id="inkArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#17243d"/></marker><marker id="subArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#445571"/></marker><marker id="softArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#61718c"/></marker><marker id="lineArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#71839f"/></marker><marker id="borderArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#d7e1ee"/></marker><marker id="blueArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#1559cd"/></marker><marker id="purpleArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#6841cf"/></marker><marker id="greenArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#087758"/></marker><marker id="goldArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#975209"/></marker><marker id="grayArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#405674"/></marker><marker id="redArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#ae3947"/></marker><marker id="tealArrow" markerUnits="userSpaceOnUse" orient="auto-start-reverse" markerWidth="12" markerHeight="12" refX="10.6" refY="6"><path d="M1 1 L11 6 L1 11 Z" fill="#0b7181"/></marker></defs>
+<g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Arial, sans-serif">
+<rect x="1" y="1" width="1078" height="528" rx="26" fill="#fbfcff" stroke="#d8e1ed" stroke-width="1.5"/>
+<text x="38" y="46" text-anchor="start" font-size="19" font-weight="650" fill="#445571" >谁使用</text>
+<text x="448" y="46" text-anchor="start" font-size="19" font-weight="650" fill="#445571" >地址填在这里</text>
+<rect x="870" y="19" width="170" height="36" rx="18" fill="#f0f4fa" stroke="none" stroke-width="1.4"/>
+<text x="955" y="42.44" text-anchor="middle" font-size="16" font-weight="600" fill="#405674" >默认同机部署</text>
+<rect x="32" y="72" width="340" height="99" rx="18" fill="#eaf2ff" stroke="none" stroke-width="1.4"/>
+<circle cx="69" cy="121" r="20" fill="#1559cd"/>
+<text x="69" y="128" text-anchor="middle" font-size="20" font-weight="670" fill="#fff" >1</text>
+<text x="104" y="114" text-anchor="start" font-size="22" font-weight="650" fill="#1559cd" >你的浏览器</text>
+<text x="104" y="142" text-anchor="start" font-size="17" font-weight="460" fill="#445571" >打开 gemux 管理页</text>
+<path d="M383 121 H425" stroke="#1559cd" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" fill="none" marker-end="url(#blueArrow)"/>
+<rect x="438" y="72" width="607" height="99" rx="17" fill="#fff" stroke="#d7e1ee" stroke-width="1.4"/>
+<text x="460" y="114" text-anchor="start" font-size="21" font-weight="590" fill="#17243d" font-family="SFMono-Regular, Menlo, Consolas, monospace">http://127.0.0.1:8788/</text>
+<text x="460" y="144" text-anchor="start" font-size="18" font-weight="480" fill="#445571" >管理页根地址 · 仅本机</text>
+<rect x="32" y="195" width="340" height="99" rx="18" fill="#e4f6fa" stroke="none" stroke-width="1.4"/>
+<circle cx="69" cy="244" r="20" fill="#0b7181"/>
+<text x="69" y="251" text-anchor="middle" font-size="20" font-weight="670" fill="#fff" >2</text>
+<text x="104" y="237" text-anchor="start" font-size="22" font-weight="650" fill="#0b7181" >上游 Agent</text>
+<text x="104" y="265" text-anchor="start" font-size="17" font-weight="460" fill="#445571" >在用户级 MCP 设置里添加</text>
+<path d="M383 244 H425" stroke="#0b7181" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" fill="none" marker-end="url(#tealArrow)"/>
+<rect x="438" y="195" width="607" height="99" rx="17" fill="#fff" stroke="#d7e1ee" stroke-width="1.4"/>
+<text x="460" y="237" text-anchor="start" font-size="21" font-weight="590" fill="#17243d" font-family="SFMono-Regular, Menlo, Consolas, monospace">http://127.0.0.1:8788/upstream/mcp</text>
+<text x="460" y="267" text-anchor="start" font-size="18" font-weight="480" fill="#445571" >Streamable HTTP · 每个 Agent 独立认证</text>
+<rect x="32" y="318" width="340" height="99" rx="18" fill="#f1edff" stroke="none" stroke-width="1.4"/>
+<circle cx="69" cy="367" r="20" fill="#6841cf"/>
+<text x="69" y="374" text-anchor="middle" font-size="20" font-weight="670" fill="#fff" >3</text>
+<text x="104" y="360" text-anchor="start" font-size="22" font-weight="650" fill="#6841cf" >Ego Lite 里的 Gemini</text>
+<text x="104" y="388" text-anchor="start" font-size="17" font-weight="460" fill="#445571" >关联应用 → 添加自定义应用</text>
+<path d="M383 367 H425" stroke="#6841cf" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" fill="none" marker-end="url(#purpleArrow)"/>
+<rect x="438" y="318" width="607" height="99" rx="17" fill="#fff" stroke="#d7e1ee" stroke-width="1.4"/>
+<text x="460" y="360" text-anchor="start" font-size="21" font-weight="590" fill="#17243d" font-family="SFMono-Regular, Menlo, Consolas, monospace">https://mcp.example.com/mcp/&lt;secret&gt;</text>
+<text x="460" y="390" text-anchor="start" font-size="18" font-weight="480" fill="#445571" >粘贴后台生成的完整 HTTPS 地址 · 图中为示例</text>
+<path d="M743 417 V444" stroke="#6841cf" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" fill="none" marker-end="url(#purpleArrow)"/>
+<rect x="438" y="450" width="607" height="54" rx="14" fill="#eae5fa" stroke="none" stroke-width="1.4"/>
+<text x="741" y="484" text-anchor="middle" font-size="19" font-weight="610" fill="#6841cf" >仅转发 /mcp/*   →   127.0.0.1:8787</text>
+<text x="202" y="482" text-anchor="middle" font-size="18" font-weight="640" fill="#17243d" >8788 始终留在本机</text>
+</g></svg>

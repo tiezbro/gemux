@@ -1,0 +1,179 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  runtime:
+    name: ${{ matrix.os }} / Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        node: ['22.5.0', '22.x', '24.x', '26.x']
+        include:
+          - os: macos-latest
+            node: '24.x'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          check-latest: true
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - run: |
+          node --version
+          pnpm --version
+          git --version
+          shasum -a 256 pnpm-lock.yaml
+          pnpm install --frozen-lockfile
+          pnpm list --depth 0
+      - name: Typecheck and run every test
+        env:
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: '1'
+        run: |
+          pnpm typecheck
+          pnpm test --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/results.json"
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict'
+          import { readFileSync } from 'node:fs'
+          import { basename } from 'node:path'
+          const report = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/results.json', 'utf8'))
+          assert(report.success && report.numPassedTests > 0)
+          assert.equal(report.numPassedTests, report.numTotalTests, 'Skipped or pending tests')
+          const suites = new Set(report.testResults.filter(s => s.assertionResults.length).map(s => basename(s.name)))
+          for (const suite of [
+            'sandbox-escape', 'session-affinity', 'gatekeeper-loop', 'config-manager',
+            'store-recovery', 'reading-tools', 'rollback-recovery', 'executor',
+            'verification-recovery', 'handoff-recovery', 'review-reset', 'transport-boundary',
+            'daemon-shutdown', 'delivery-evidence', 'routing', 'restart-recovery', 'toolchain', 'turn',
+            'attachments', 'browser-pages', 'browser-preferences', 'ego', 'm2-capabilities',
+            'page-store', 'pi', 'web-channel', 'web-execution', 'release-cli',
+          ]) assert(suites.has(suite + '.test.ts'), 'Missing required suite: ' + suite)
+          JS
+      - run: pnpm build
+      - run: pnpm smoke
+      - name: Build the npm archive and verify a clean installation
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '24.x'
+        run: |
+          pnpm package
+          pnpm verify:package
+          version=$(node -p "require('./package.json').version")
+          cd release
+          sha256sum "gemux-$version.tgz" > SHA256SUMS
+      - name: Retain the tested package for this commit
+        if: github.event_name == 'push' && matrix.os == 'ubuntu-latest' && matrix.node == '24.x'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gemux-${{ github.sha }}
+          path: |
+            release/gemux-*.tgz
+            release/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  compatibility:
+    name: MCP 2025-11-25, isolation and recovery
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.x'
+          check-latest: true
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - run: pnpm install --frozen-lockfile
+      - name: Exercise both clients, worktrees, disconnects, handoff and restart
+        env:
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: '1'
+        run: |
+          pnpm test test/transport-boundary.test.ts test/gatekeeper-loop.test.ts \
+            test/routing.test.ts test/session-affinity.test.ts test/handoff-recovery.test.ts \
+            test/daemon-shutdown.test.ts test/restart-recovery.test.ts \
+            test/browser-pages.test.ts test/page-store.test.ts test/pi.test.ts \
+            test/web-channel.test.ts test/web-execution.test.ts test/m2-capabilities.test.ts
+
+  safety:
+    name: Public files, licenses and production audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.x'
+          check-latest: true
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Check public files without printing matching content
+        run: |
+          echo '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986  LICENSE' | shasum -a 256 -c
+          grep -Fq 'GemLatch License Notice' NOTICE
+          grep -Fq 'MIT License' NOTICE
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict'
+          import { execFileSync } from 'node:child_process'
+          import { lstatSync, readFileSync } from 'node:fs'
+          const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
+          assert.equal(pkg.private, true)
+          assert.equal(pkg.license, 'GPL-3.0-only')
+          assert.match(pkg.packageManager, /^pnpm@10\.\d+\.\d+$/)
+          for (const version of Object.values({ ...pkg.dependencies, ...pkg.devDependencies })) {
+            assert(/^\d+\.\d+\.\d+$/.test(version), 'Pin direct dependencies to exact versions')
+          }
+          const forbidden = /(^|\/)(\.env[^/]*|\.gemux(-trash)?|gemux\.yaml|\.npmrc|id_(rsa|ed25519)|[^/]*\.(sqlite|db)(-.*)?|[^/]*\.(key|pem|pfx|log|bak))($|\/)/i
+          const sensitive = [
+            /[\\/](Users|home)[\\/][\w.-]+[\\/]/,
+            /\b(gh[pousr]_|github_pat_|sk-|xox[baprs]-|glpat-)[\w-]{32,}/,
+            /\b(AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[\w-]{35}\b/,
+            /-----BEGIN ([A-Z0-9]+ )?PRIVATE KEY-----\s+[A-Za-z0-9+/=]{40,}/,
+            /\b(mcp_secret|admin_token|token):\s*['"]?[\w+/.-]{32,}/,
+          ]
+          const tracked = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' })
+          for (const file of tracked.split('\0').filter(Boolean)) {
+            assert(!/^(?:ARCHITECTURE\.md$|CONTRIBUTING\.md$|(?:docs|outputs|backups|work)\/)/i.test(file), 'Internal material in public tree')
+            assert(!/(^|\/)(?:consultation|upstream-notes|task-(?:mcp|web)-[^/]+)\/|\.(?:bundle|jsonl|xlsx|html)$/i.test(file), 'Unexpected private material')
+            assert(!forbidden.test(file) && lstatSync(file).isFile(), 'Unexpected private file or link')
+            const content = readFileSync(file, 'utf8')
+            assert(!sensitive.some(pattern => pattern.test(content)), 'Potential credential or personal path in ' + file)
+          }
+          JS
+      - run: pnpm install --frozen-lockfile --prod --ignore-scripts
+      - name: Review production licenses and the example configuration
+        run: |
+          pnpm licenses list --prod --json > "$RUNNER_TEMP/licenses.json"
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict'
+          import { readFileSync } from 'node:fs'
+          import { parse } from 'yaml'
+          const licenses = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/licenses.json', 'utf8'))
+          assert(Object.keys(licenses).length)
+          for (const [id, packages] of Object.entries(licenses)) {
+            assert(['MIT', 'BSD-2-Clause', 'BSD-3-Clause', 'Apache-2.0', 'ISC'].includes(id), 'Review license: ' + id)
+            console.log(id, packages.length)
+          }
+          const config = parse(readFileSync('gemux.example.yaml', 'utf8'))
+          assert.equal(config.server.public_host, '127.0.0.1')
+          assert.equal(config.egolite.launch, 'off')
+          assert.equal(config.tunnel.mode, 'off')
+          for (const value of [config.server.admin_token, config.server.mcp_secret, ...config.upstream_agents.map(a => a.token)]) {
+            assert(/^\$\{[A-Z_]+\}$/.test(value), 'Use environment references for credentials')
+          }
+          JS
+      - run: pnpm audit --prod

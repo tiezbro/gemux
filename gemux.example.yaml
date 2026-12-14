@@ -1,0 +1,94 @@
+# Copy into a private configuration directory as gemux.yaml.
+# Set three independent random credentials and an existing workspace directory.
+# The server uses 32 random bytes encoded as 64 lowercase hex characters.
+# Each bearer token needs at least 32 non-whitespace ASCII characters.
+server:
+  public_host: 127.0.0.1
+  public_port: 8787
+  control_host: 127.0.0.1
+  control_port: 8788
+  mcp_secret: "${GEMUX_MCP_SECRET}"
+  admin_token: "${GEMUX_ADMIN_TOKEN}"
+  app_mention: "@gemux"
+  allowed_origins: []
+  enabled: true
+  pause_new: false
+  # off denies every delegation. manual requires an explicit request.
+  # auto requires approval at the server, agent and trusted workspace.
+  delegation: manual
+
+tunnel:
+  mode: off
+
+egolite:
+  launch: off
+  # For explicit browser checks, set launch to start and provide a trusted
+  # executable, an account reference and verified site selectors. See src/browser/ego.ts.
+  # executable: "${GEMUX_EGO_BINARY}"
+  # account: "${GEMUX_GEMINI_ACCOUNT}"
+  # profile: dedicated
+  cdp_port: 9222
+  tab_policy: dynamic
+  selectors: {}
+  web:
+    mode: task
+    model: neon
+    allow_chat_fallback: false
+
+upstream_agents:
+  - id: example
+    type: mock
+    token: "${GEMUX_AGENT_TOKEN}"
+    delegation: manual
+    workspaces: [example]
+    modes: [readonly]
+    trusted_roots: ["${GEMUX_WORKSPACE_ROOT}"]
+    # Add an approved template name here to opt in to matching projects.
+    templates: []
+
+discovery:
+  # No scan by default. To opt in, list explicit parent directories in
+  # trusted_roots and relative patterns such as "packages/*" in monorepo_globs.
+  # Patterns support *, ? and **. Exclusions take precedence.
+  trusted_roots: []
+  monorepo_globs: []
+  exclude: ["**/generated", "**/vendor"]
+  templates:
+    example_checks:
+      approved: false
+      match: ["packages/*"]
+      # Review every command and every matched project before approval.
+      policy:
+        trusted: true
+        default_mode: readonly
+        modes: [readonly, patch]
+        allowed_write_globs: ["src/**"]
+        presets:
+          typecheck:
+            cmd: pnpm
+            args: [run, typecheck]
+            usage: [verify]
+            kind: typecheck
+            timeout_sec: 30
+            entries: [package.json]
+        gatekeeper:
+          verify_presets: [typecheck]
+
+workspaces:
+  example:
+    root: "${GEMUX_WORKSPACE_ROOT}"
+    trusted: false
+    delegation: manual
+    default_mode: readonly
+    allowed_write_globs: []
+    forbidden_paths: []
+    extra_read_roots: []
+    sensitive_read_allow: []
+    presets: {}
+    gatekeeper:
+      enabled: true
+      verify_presets: []
+      max_self_heal_retries: 3
+    review: off
+    turn_timeout_sec: 300
+    snapshot_retention: 20
