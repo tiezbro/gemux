@@ -9,73 +9,44 @@
 <p align="center">
   <a href="./LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-blue?style=flat-square"></a>
   <a href="./package.json"><img alt="Node.js 22.5.0 or newer" src="https://img.shields.io/badge/Node.js-%3E%3D22.5.0-339933?style=flat-square"></a>
-  <a href="https://github.com/tiezbro/gemux/blob/v0.1.0/src/mcp/contracts.ts"><img alt="MCP 2025-11-25" src="https://img.shields.io/badge/MCP-2025--11--25-6754bf?style=flat-square"></a>
+  <a href="./src/mcp/contracts.ts"><img alt="MCP 2025-11-25" src="https://img.shields.io/badge/MCP-2025--11--25-6754bf?style=flat-square"></a>
   <a href="https://github.com/tiezbro/gemux/actions/workflows/ci.yml"><img alt="Continuous integration" src="https://github.com/tiezbro/gemux/actions/workflows/ci.yml/badge.svg?branch=main"></a>
 </p>
 
-<p align="center"><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a>　｜　<a href="#install">Install</a> · <a href="#how">Highlights</a> · <a href="#architecture">Architecture</a> · <a href="#sessions">Session wake-up</a> · <a href="#features">Capabilities</a> · <a href="#setup">Setup</a> · <a href="#install-prompt">Install with an agent</a></p>
+<p align="center"><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a>　｜　<a href="#how">Highlights</a> · <a href="#architecture">Architecture</a> · <a href="#sessions">Session wake-up</a> · <a href="#features">Capabilities</a> · <a href="#setup">Setup</a> · <a href="#install-prompt">Install with an agent</a></p>
 
 We built gemux to make the Gemini web app a **full-capability coding subagent** for the agents you already use.
 
-**Gemini should follow the agent that delegates the work.** Your main agent might be on `main` while its sign-in subagent works on `fix/login`. When the subagent delegates, we want Gemini to pick up its checkout, right down to the two files it edited but hasn't committed.
+**Connect `@gemux` once. Gemini follows the agent that delegates the work.** Your main agent might be on `main` while a subagent fixes sign-in on `fix/login`. When the subagent makes the call, Gemini works in its checkout, including the two files it edited but hasn't committed.
+
+You can switch projects while Gemini changes the code, adds tests and runs checks. A finished answer goes back to the original conversation. If Gemini has to stop, the original caller continues from the last confirmed step. **Nobody has to do the finished work twice.**
 
 <sub>Thanks to the <a href="https://github.com/DicSeek/gemlatch">GemLatch</a> team. Using their project gave us the idea for gemux.</sub>
-
-> **Release scope**　v0.1.0 ships the CLI, local execution core, Pi integration example and Ego Lite driver. Access to real projects through Gemini remains disabled pending verification of each incoming tool call’s origin. The diagrams show the product design. The console screenshots come from the V3 prototype.
-
-<a name="install"></a>
-
-## Install v0.1.0 and run a local delegation
-
-Start with Git, Node.js 22.5.0 or newer and npm. Once installed, the self-test runs without pnpm, a Google account or a public endpoint.
-
-```sh
-npm install --global gemux@0.1.0
-gemux --version
-gemux --help
-gemux --self-test
-```
-
-The self-test creates a temporary Git worktree and starts two local MCP endpoints. A synthetic executor claims a task, reads a file and returns the original text. The test then checks SQLite WAL. It leaves your project alone and makes no model calls. You can also [ask your agent to install it](#install-prompt).
-
-Alternatively, download `gemux-0.1.0.tgz` and `SHA256SUMS` from the [GitHub release](https://github.com/tiezbro/gemux/releases/tag/v0.1.0). Put both files in the same directory and verify the download before installing.
-
-```sh
-shasum -a 256 -c SHA256SUMS &&
-npm install --global ./gemux-0.1.0.tgz &&
-gemux --self-test
-```
-
-[Configure the local listeners](#setup) · [Pi integration](./examples/pi/README.md)
 
 <a name="how"></a>
 
 ## Highlights
 
-| Capability | What it means | v0.1.0 coverage |
-| --- | --- | --- |
-| **Gemini takes the lead** | If the last step needs a device, the caller takes just that step. | Synthetic executor |
-| **Set up once** | Locate approved projects and linked worktrees across sessions. | Core support, automatic setup planned |
-| **Concurrent agents** | Writes to the same worktree take turns. Other trees run in parallel. | Two isolated local channels |
-| **Permission inheritance** | A read-only caller delegates read access. | Host grants and per-call checks |
-| **Wake the right session** | Return results and questions to the caller. | Pi extension and local protocol |
-| **Automatic repair** | Fixable failures return to the executor for up to three repairs. | Trusted test projects |
-| **Recovery and handoff** | Check for outstanding writes and verify files before handing back. | Core and read-only Pi tests |
-| **Persistent conversations** | Release an idle tab and reopen its conversation on demand. | Page manager and host event hooks |
-| **Direct delivery, zero extra model turns** | Display the verified answer without a model call to paraphrase it. | Manual Pi commands |
-| **Background operation** | One dedicated browser instance can host multiple independent tabs. | Offline Ego Lite fixtures |
+| Capability | What gemux does |
+| --- | --- |
+| **Gemini takes the lead** | Gemini handles the edit, tests and checks it can perform. If the last step needs a local device, the caller takes just that step. |
+| **Set up once** | One Google account, one Ego Lite instance and one `@gemux` connection cover approved projects and linked worktrees. No per-repository setup. |
+| **Concurrent agents** | Each keeps a separate Gemini conversation. Writes to a shared worktree take turns. Other worktrees can run in parallel. |
+| **Permission inheritance** | Gemini inherits the caller's delegable permissions. It can use the tools within that grant without asking again at each step. |
+| **Wake the right session** | Switch windows while work runs. Results, questions and handoffs wake the originating session. |
+| **Automatic repair** | Failed checks go straight to Gemini for up to three repair attempts. No one has to relay the errors. |
+| **Recovery and handoff** | Check the plan, file versions and outstanding operations. The original agent resumes unfinished work once it is safe to write. |
+| **Persistent conversations** | Archiving releases the tab but preserves the binding. The next delegation restores the conversation. |
+| **Direct delivery, zero extra model turns** | A host can display the verified answer without asking another model to paraphrase it. |
+| **Background operation** | Ego Lite keeps working when you close the local management page. |
 
-[**Copy the installer prompt**](#install-prompt) · [Connect to local MCP](#setup) · [Console design preview](#console)
+[**Copy the installer prompt**](#install-prompt) · [Set up Gemini manually](#setup) · [Open the local console](http://127.0.0.1:8788/)
 
 ## Getting upstream token use as close to zero as possible
 
-In the Pi SDK smoke test, five manual commands produced four dispatches. One command retrieved an existing result. In the separate handoff test, three commands produced just one dispatch. Both used synthetic executors. Pi displayed the results without calling its model again.
-
 Suppose Gemini needs two rounds of fixes before the third check passes. gemux sends both failures straight back to Gemini. A host with direct delivery then displays the verified answer in the original conversation.
 
-**From dispatch to delivery, the upstream agent can use zero additional tokens** when the host displays the answer directly. This counts extra upstream inference for polling, retrying and paraphrasing. The initial request, independent review, synthesis, clarification and remaining development have their own costs.
-
-### Design walkthrough · One last test needs a device
+**From dispatch to delivery, the upstream model can use zero additional tokens.** Save those tokens for work that needs the caller’s judgment, such as combining results, resolving a conflict or finishing a task.
 
 [![How a task flows from its caller to Gemini, then back as a finished answer or a handoff.](./assets/readme/delegation.svg)](./assets/readme/delegation.svg)
 
@@ -89,11 +60,11 @@ Gemini can track down the lost callback URL, add a failing test, fix the redirec
 
 ![Handoff example. Codex resumes at step four with three completed steps and two changed files.](./assets/readme/handoff.png)
 
-*V3 prototype with sample data. The original Codex session picks up at step four with both edits intact.*
+*Another point where sign-in work can change hands. The original Codex session keeps both edits and starts at step four.*
 
 ### We cut the connection right after the first file landed
 
-In an early experiment that inspired gemux, Pi delegated a parser bug to Gemini. The plan had two steps. Write a regression test, then fix the parser. Just after the test reached disk, we cut the connection before Gemini could report back.
+In an early experiment, Pi delegated a parser bug to Gemini. The plan had two steps. Write a regression test, then fix the parser. Just after the test reached disk, we cut the connection before Gemini could report back.
 
 **Pi never got a handoff message. It still knew which file to edit next.**
 
@@ -106,8 +77,6 @@ The same seven failures called for an edit in one run and a stop in the other. *
 <a name="architecture"></a>
 
 ## Three conversations, two worktrees, one `@gemux`
-
-The diagram shows the target architecture. In v0.1.0, two local test channels read separate files with the same name and rejected both swapped credentials. The multi-host setup and shared Gemini connector shown here are design goals.
 
 [![Agents delegate through the upstream MCP. Dedicated Gemini conversations use one connector to reach the right worktree after each request is verified.](./assets/readme/architecture.svg)](./assets/readme/architecture.svg)
 
@@ -123,13 +92,11 @@ A and B are both working on sign-in. A is investigating a redirect. B is rewriti
 
 That’s the **Multiplexer** in Gemini Multiplexer. The upstream MCP accepts delegations. Gemini uses the shared `@gemux` connection to call the tool MCP. Before any read or write, gemux verifies the conversation, the working directory and the current grant.
 
-gemux runs independently. Pi is the first native integration example. Adapters for Codex, Claude Code, Antigravity and orchestration environments such as Paseo, Orca and T3 Code are planned.
+Use your coding agent directly or through an orchestrator such as Paseo, Orca or T3 Code. The adapter establishes the actual caller and working directory. Your existing tools retain control of branches and worktrees.
 
 <a name="sessions"></a>
 
 ## You've switched projects. Where does the answer go?
-
-Consider a host that can deliver events to the original session. The Pi example supports direct display and retrieval by delegation ID. Automatic wake-up, archive and failure signals depend on host integration.
 
 You delegate an export feature in Pi, then open a different window to work on an API. Gemini needs one decision. Should an empty CSV still include a header?
 
@@ -148,7 +115,7 @@ If the session disconnects, the caller can retrieve the result by delegation ID.
 
 [![A first delegation binds a chat. The answer wakes its caller. Archiving releases the tab, and a later delegation restores the same chat.](./assets/readme/session.svg)](./assets/readme/session.svg)
 
-When a trusted host reports an archive on Friday, gemux closes the tab once outstanding work settles. Unarchive it on Monday to check the discussion and the browser stays quiet.
+Archive the sign-in conversation on Friday and gemux closes its tab once outstanding work settles. Unarchive it on Monday to check the discussion and the browser stays quiet.
 
 Then you ask for a regression test covering an expired session. Now gemux reopens the original Gemini chat, checks the account and worktree, and issues a fresh grant. You still have the edits. Gemini still has the discussion about why you made them.
 
@@ -158,8 +125,6 @@ Only confirmed deletion triggers a replacement conversation, using the minimum a
 
 ## Full capability list
 
-These are the protocol tools and policies in this release. Each invocation requires a verified role, worktree and grant. Editing, command execution and fixed checks are tested with trusted fixtures. Native hosts still lack a confined script runner, so project scripts and writes requiring those checks remain disabled.
-
 ### Three MCP tools for the upstream agent
 
 | Tool | Purpose |
@@ -168,7 +133,7 @@ These are the protocol tools and policies in this release. Each invocation requi
 | `cross_review` | Ask a separate read-only session to review selected files, a Git diff or a completed delegation. |
 | `reset_session` | Start a fresh Gemini conversation after earlier work drains in order. |
 
-### Nine MCP tools for the executor
+### Nine MCP tools for Gemini
 
 When Gemini claims a task, it gets the capabilities available for that turn. A read-only caller delegates read access. If you allow edits in `src/` but want to control the test command, define a project preset. Gemini can submit its edit for verification without getting permission to run arbitrary commands.
 
@@ -200,15 +165,15 @@ When Gemini claims a task, it gets the capabilities available for that turn. A r
 | Independent review | `off` by default. Use `advisory` for feedback or `required` for explicit approval. Review does not return development to Gemini after a handoff. |
 | Recovery | Check fingerprints before writing and reuse confirmed outcomes on retries. Undo a partial batch in reverse order, preserving conflicting edits. |
 | Browser resources | Retain sign-in in a dedicated profile. Adjust warm tabs and concurrent work separately. Protect active pages, drafts and pending confirmations. |
-| Configuration and records | Keep static settings in one `gemux.yaml`. SQLite stores bindings, tasks, snapshots and operation records. The configuration manager backs up changes before editing. |
+| Configuration and records | Keep static settings in one `gemux.yaml`. SQLite stores bindings, tasks, snapshots and operation records. Preview, back up and revert configuration changes. |
 
-[Tool contracts](https://github.com/tiezbro/gemux/blob/v0.1.0/src/mcp/contracts.ts) · [Sample configuration](./gemux.example.yaml) · [Security](./SECURITY.md)
+[Tool contracts](./src/mcp/contracts.ts) · [Sample configuration](./gemux.example.yaml) · [Security](./SECURITY.md)
 
 <a name="console"></a>
 
-## Local web console · V3 design preview
+## Leave the web console closed
 
-These are the planned screens for inspecting tasks and adjusting preferences while Ego Lite runs Gemini in the background. Port 8788 in v0.1.0 offers the upstream MCP and management API only. It has no console at the root URL.
+Ego Lite runs Gemini in the background. Open **[http://127.0.0.1:8788/](http://127.0.0.1:8788/)** in your regular browser to add an agent, adjust a setting or investigate a problem. Closing the console leaves the daemon running.
 
 ![Local web console showing projects, branches, callers, task progress and resource use.](./assets/readme/overview.png)
 
@@ -224,61 +189,90 @@ If you register ten projects and work in two today, the other eight don't need t
 
 <a name="setup"></a>
 
-## Configure the local listeners
+## From installation to the first delegation
 
-`gemux --self-test` exits on completion. For local tool discovery, start the listeners against an empty, disposable project. On macOS or Linux with Git and OpenSSL, the following example creates a new private directory and credentials on each run. Stop it with Ctrl+C.
+To have an agent do the setup, [copy the installer prompt](#install-prompt). For manual setup, begin with the three addresses below. These examples run gemux, your agent and Ego Lite on the same computer.
 
-```sh
-(
-  set -eu
-  umask 077
-  demo="$(mktemp -d)"
-  git init -q "$demo/project"
-  cp "$(npm root -g)/gemux/gemux.example.yaml" "$demo/gemux.yaml"
-  export GEMUX_WORKSPACE_ROOT="$demo/project"
-  export GEMUX_MCP_SECRET="$(openssl rand -hex 32)"
-  export GEMUX_ADMIN_TOKEN="$(openssl rand -hex 32)"
-  export GEMUX_AGENT_TOKEN="$(openssl rand -hex 32)"
-  printf 'gemux %s\n' "$demo"
-  gemux --config "$demo/gemux.yaml" --state-dir "$demo/state"
-)
-```
+[![Connection map. Port 8788 serves the local console and upstream MCP. The Gemini web app in Ego Lite needs the public HTTPS tool endpoint.](./assets/readme/connections.svg)](./assets/readme/connections.svg)
 
-This uses the read-only template in the global installation. The state directory belongs to this instance and remains under the printed temporary directory after exit. The standalone CLI reports `NOT_CONNECTED` when the listeners are ready without an executor. Clients can discover tools, but the CLI alone cannot dispatch a task to Gemini.
-
-| Example address | Who uses it |
+| Where to enter it | Address |
 | --- | --- |
-| `http://127.0.0.1:8788/upstream/mcp` | A trusted host delegates over Streamable HTTP with its own bearer credential. Its adapter supplies the caller, session and actual working directory. |
-| `http://127.0.0.1:8788/api/health` | A local administrator checks the process with a separate credential. Health does not establish executor readiness. |
-| `http://127.0.0.1:8787/mcp/<secret>` | A local test executor needs independent identity evidence in addition to the path secret. |
+| Your regular browser’s address bar | **`http://127.0.0.1:8788/`** |
+| Your coding agent’s MCP server settings | `http://127.0.0.1:8788/upstream/mcp` |
+| Gemini web app in Ego Lite → Custom apps | `https://mcp.example.com/mcp/<secret>` is an example. Copy the actual URL from the console. |
 
-Keep private configuration, credentials, state and dedicated browser profiles outside your projects. Retain the example’s loopback bindings. Never forward these ports publicly or paste the complete tool URL into a chat. The example disables the browser and tunnel.
+### 1. Install and open the local console
 
-### Connect a trusted host
+1. Select the package for your operating system and architecture from [gemux releases](https://github.com/tiezbro/gemux/releases). Verify it, install it and start the user service. For npm, check the package name, version and command against the same release notes.
+2. Check that Git and [Ego Lite](https://lite.ego.app/) are installed. Open the [local gemux console](http://127.0.0.1:8788/), complete local authentication and open **Connections**.
+3. Keep configuration, state and the dedicated browser profile outside project worktrees. Use separate credentials for administration, each agent and the Gemini endpoint.
 
-The [Pi extension](./examples/pi/README.md) registers four manual commands in a trusted, saved Pi session. Use `/gemux` to delegate, `/gemux-resume` to retrieve the original task, `/gemux-answer` for clarification and `/gemux-finish` to return an answer only after an explicit handoff. The extension does not supply a Gemini executor.
+### 2. Give Gemini a stable HTTPS address
 
-To complete a delegation, embed `startDaemon` in a trusted application with host identity resolution and a controlled executor. See the [dual MCP example](https://github.com/tiezbro/gemux/blob/v0.1.0/src/self-test.ts) and [Pi SDK example](https://github.com/tiezbro/gemux/blob/v0.1.0/scripts/pi-smoke.mjs), which uses a synthetic executor. MCP tool discovery in a generic client does not establish its session or worktree identity.
+Google's servers make the tool requests. A loopback URL entered in Gemini won't reach your development machine.
 
-### Ego Lite sign-in and checks
+In **Connections → HTTPS endpoint**, use an existing domain or a [named Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/routing-to-tunnel/). Preserve the path when routing requests.
 
-Stop any instance using the same state directory. In your private `gemux.yaml`, set `egolite.launch` to `start`. Configure the absolute browser path in `executable`, an environment reference for `account`, a dedicated profile name in `profile` and [selectors matching your page](https://github.com/tiezbro/gemux/blob/v0.1.0/src/browser/ego.ts). Only the user signs in through the dedicated window. Both commands visit Gemini without sending a model request. Set `CONFIG` and `STATE` to your private paths first.
-
-```sh
-gemux --config "$CONFIG" --state-dir "$STATE" --browser-login
-gemux --config "$CONFIG" --state-dir "$STATE" --browser-check
+```text
+https://mcp.example.com/mcp/<secret>
+                 ↓ preserve the path
+http://127.0.0.1:8787/mcp/<secret>
 ```
 
-A ready page means the account and page checks passed. The output `source: unverified` and `dispatched: false` means no request source was confirmed and no task was sent. Web execution also needs a trusted host to supply an independent `PageSource`. Enabling browser startup alone cannot provide that evidence.
+Publish only the tool endpoint. **Keep port 8788, the management API and browser debugging ports private.** Check the route, then copy the full address from gemux. The example uses a placeholder. Treat the actual URL as a credential and keep it out of chats, screenshots and version control.
+
+### 3. Link `@gemux` once in the Gemini web app
+
+**Ego Lite runs the browser session. The custom MCP app belongs to your Google account.** You don’t need an MCP extension for Ego Lite or a new connector for each project.
+
+1. Under **Connections → Ego Lite**, select the browser executable and a dedicated gemux profile. Open [Gemini](https://gemini.google.com/app) in that profile and sign in to the intended Google account yourself.
+2. In the same profile, open [Connected Apps](https://gemini.google.com/apps). The entry may appear under **Settings → Connected Apps**, **Personal Intelligence → Connected Apps** or **Customize → Connectors**.
+3. Under **Custom apps**, add an app. Paste the full HTTPS URL from step 2 into **MCP Server URL**. Select **Next**. Enter OAuth client details only if explicitly required by your deployment.
+4. Review the domain, permissions and available actions. Check for `claim_turn`, `batch_read` and `submit_turn`. Use `gemux` as the display name and confirm the connection yourself after reviewing the consent screen.
+5. In a new Gemini chat, type `@` and select **gemux** from the list. Confirm it appears as a selected app. Back in gemux, verify that the mention is `@gemux`, then run the connection check.
+
+If the option is missing, check [Google's account, regional, language and history requirements](https://support.google.com/gemini/answer/17209137) and [Connected Apps settings](https://support.google.com/gemini/answer/13695044). Relink after changing the hostname or rotating the endpoint secret. A restart or a new project can reuse the same link.
+
+**You only need to select the app manually to check the link.** For everyday work, delegate in your coding agent. gemux selects the app in the matching Gemini tab.
+
+### 4. Connect the upstream agent and select projects
+
+Open **Connections → Upstream agents**, select the agents you use, review the proposed user-level changes and back up the current settings before applying them. For a manual connection use the following values.
+
+| Field | Value |
+| --- | --- |
+| Server name | `gemux` |
+| Transport | Streamable HTTP |
+| URL | `http://127.0.0.1:8788/upstream/mcp` |
+| Authentication | A dedicated bearer credential for this host. Use the host's secure credential reference. |
+| Session and working directory | Supplied by the host adapter. Leave them out of model prompts. |
+
+Use the MCP settings for your version of [Codex](https://developers.openai.com/codex/mcp/), [Claude Code](https://code.claude.com/docs/en/mcp) or [Antigravity](https://antigravity.google/docs/mcp/). [Pi](https://docs.pi.dev/latest/extensions) uses its native extension. After tool discovery, check the actual caller and working directory in the session.
+
+Under **Settings → Project scope**, select projects or parent directories and exclusions. Start with read-only access to a temporary project. New projects can inherit an existing grant when exactly one trusted template matches. Discovering a project never authorizes its scripts.
+
+### 5. Verify a complete round trip
+
+Create `probe.txt` in a temporary Git worktree and put a random line of text in it. Do not include the answer in your prompt. In the upstream agent, ask for a read-only delegation.
+
+> Ask Gemini to read probe.txt in this worktree and return the first line verbatim. Do not change any files or read the file on Gemini's behalf.
+
+In Pi, start the request with `/gemux`. Under **Overview → Task details**, verify the caller, worktree, Gemini read and result. Look for both the matching tool record and the correct line in the original conversation.
+
+Repeat with a file of the same name but different contents in another temporary worktree. Run both delegations concurrently. Each caller should see only its own line. Use **Connections → Check connection** to check request attribution and cross-session refusal. Once verified, enable your own projects under **Settings → Project scope** and choose writable directories and required checks.
 
 <details>
-<summary><strong>Design preview · One @gemux registration</strong></summary>
+<summary><strong>Where to look if a step fails</strong></summary>
 
-This diagram shows the intended connections. The console, automatic setup and public HTTPS route are not enabled in v0.1.0. Do not expose ports based on this diagram.
+| Symptom | Check |
+| --- | --- |
+| The console won't open | Confirm gemux runs on this machine and port 8788 is free. Loopback on another computer points to that computer. |
+| Gemini can't reach the server | Check DNS, TLS, tunnel routing and the complete path to port 8787. A wrong path or secret returns an empty 404. |
+| `@gemux` is missing | Check the account in the dedicated profile, the app toggle and its display name. Select it from the `@` list. |
+| The agent lists tools but can't delegate | Check host credentials, actual working directory, project scope and delegation mode. `NOT_CONNECTED` means no executor is attached. |
+| A reply is missing | Look up the original delegation ID. Check whether the work landed or the result was delivered before submitting anything again. |
 
-[![Planned connections for the management page, upstream MCP and Gemini tools](./assets/readme/connections.svg)](./assets/readme/connections.svg)
-
-The dedicated Ego Lite profile opens the [Gemini web app](https://gemini.google.com/app). The proposed setup links a custom app under [Connected Apps](https://gemini.google.com/apps). The user reviews the dedicated HTTPS tool URL, permissions and available actions, then confirms the name `gemux`. Projects share the connector while the administration and upstream interfaces stay local.
+Pi uses `/gemux-resume` for an existing delegation, `/gemux-answer` for clarification and `/gemux-finish` only after an explicit handoff.
 
 </details>
 
@@ -288,7 +282,7 @@ The dedicated Ego Lite profile opens the [Gemini web app](https://gemini.google.
 Use Git, Node.js 22.5.0 or newer and pnpm 10.34.10. These checks run in temporary directories with a synthetic executor and require no Google account.
 
 ```sh
-git clone --branch v0.1.0 --depth 1 https://github.com/tiezbro/gemux.git
+git clone https://github.com/tiezbro/gemux.git
 cd gemux
 pnpm install --frozen-lockfile
 pnpm test test/gatekeeper-loop.test.ts
@@ -298,7 +292,7 @@ pnpm build
 pnpm smoke
 ```
 
-The [repair test](https://github.com/tiezbro/gemux/blob/v0.1.0/test/gatekeeper-loop.test.ts) deliberately changes `40` to an incorrect `41`. The caller keeps waiting after the failed assertion. A retry with a stale fingerprint is refused. The executor rereads the file, writes `42`, verifies it and delivers. One delegation covers both checks.
+The [repair test](./test/gatekeeper-loop.test.ts) deliberately changes `40` to an incorrect `41`. The caller keeps waiting after the failed assertion. A retry with a stale fingerprint is refused. The executor rereads the file, writes `42`, verifies it and delivers. One delegation covers both checks.
 
 </details>
 
@@ -308,25 +302,52 @@ The [repair test](https://github.com/tiezbro/gemux/blob/v0.1.0/test/gatekeeper-l
 
 ## One-prompt setup
 
-Paste this into an agent that can run commands on your machine. It installs a pinned version, checks one local read-only delegation and leaves your existing projects and agent configuration alone.
+Copy this whole block into an agent that can operate your development machine. It defaults to the current agent and disposable test projects. Optionally add your approved agents, project directories, exclusions and existing public hostname. Leave all secrets out.
 
 ```text
-Install gemux v0.1.0 on this development machine and run its local read-only self-test.
+Install and configure gemux on this machine. Verify a read-only delegation.
 Official repository https://github.com/tiezbro/gemux
 
-1. Check Git, Node.js (at least 22.5.0), npm, any existing gemux and user-level
-   install access. Reuse a verified 0.1.0 installation. Do not overwrite another version.
-2. Verify that gemux@0.1.0 on npm matches the official repository and release record.
-   If unavailable, download gemux-0.1.0.tgz and SHA256SUMS from the official
-   v0.1.0 GitHub release and run shasum -a 256 -c SHA256SUMS in that directory.
-   Stop on an unverifiable source or a failed check. Never substitute a similar package.
-3. Run npm install --global gemux@0.1.0 without automatic privilege escalation.
-   For the verified archive, use npm install --global ./gemux-0.1.0.tgz instead.
-   Run gemux --version, gemux --help and gemux --self-test in order.
-4. Check the version, exit status and output. Report the local dual MCP and SQLite checks.
-   A passing synthetic delegation does not establish live Gemini connectivity.
+Carry out the authorized steps. Reuse existing configuration and resume
+from the last completed step after interruptions. Never ask for or print
+passwords, tokens, private MCP URLs or cookies in this conversation.
 
-Do not inspect my projects, change agent settings, connect personal accounts or expose
-network endpoints. Never request or display keys, cookies or tokens. Report the install
-location, verification results and how to uninstall this version.
+1. Check OS, architecture, Git, Ego Lite, existing gemux installations,
+   ports and user-level agent configuration. Verify the release, installation
+   procedure and checksum against the official repository. Reuse a compatible
+   version. If no trusted release exists, report that and do not install an
+   unrelated package with the same name.
+
+2. Preview and back up configuration changes. Preserve existing MCP entries
+   and user edits. Run a user service. Keep configuration, browser profile,
+   secrets and state outside all worktrees. Generate or reuse separate secrets
+   for the admin, the host and tool access. Open http://127.0.0.1:8788/
+   and keep the management port local.
+
+3. Reuse an approved stable HTTPS endpoint where possible. Route only
+   /mcp/<secret> to 127.0.0.1:8787 without rewriting the path. Never expose
+   port 8788 or browser debugging ports. If a domain, tunnel or new network
+   approval is missing, finish independent preparation and list the gaps once.
+
+4. Use gemux to open the dedicated Ego Lite profile. Go to
+   https://gemini.google.com/apps. Pause on the relevant screen when I need
+   to sign in, link gemux or consent. I will copy the complete HTTPS URL from
+   the local console and confirm it myself. Then verify the @gemux selection.
+
+5. Connect the current agent to http://127.0.0.1:8788/upstream/mcp with its
+   dedicated credential and host adapter over Streamable HTTP. Start with manual, read-only access
+   and independent review off. Include only projects I approve. Do not expand
+   directory access or run project scripts by default.
+
+6. Use two disposable Git worktrees authorized only for this test. Create
+   same-named files with different random contents. Ask Gemini to read each
+   file without putting the answers in its prompts. Check real tool records,
+   delivery to the right sessions and built-in cross-session refusal checks.
+   Never count a mock or an upstream read as Gemini success. Keep real
+   projects disabled if verification fails.
+
+Clean up only the disposable data created for this check.
+Report the installed version, console URL, agent setup, Gemini connection,
+observed results, unfinished steps and rollback procedure. Distinguish
+service startup, tool discovery and a successful live delegation.
 ```
