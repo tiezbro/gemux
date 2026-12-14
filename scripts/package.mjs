@@ -14,7 +14,7 @@ const stage = mkdtempSync(join(release, 'stage-'))
 try {
   const { name, version, description, license, homepage, repository, bugs, dependencies, engines } =
     JSON.parse(readFileSync('package.json', 'utf8'))
-  assert.equal(name, 'gemux')
+  assert.equal(name, '@tiezbro/gemux')
   assert.match(version, /^\d+\.\d+\.\d+$/)
   const manifest = {
     name, version, description, license, homepage, repository, bugs,
@@ -52,10 +52,11 @@ try {
   const [archive] = JSON.parse(execFileSync('npm', ['pack', '--json', '--ignore-scripts'], {
     cwd: stage, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'],
   }))
-  assert.equal(archive.filename, name + '-' + version + '.tgz')
+  assert.equal(archive.filename, 'tiezbro-gemux-' + version + '.tgz')
   checkFiles(archive.files.map(file => file.path))
-  renameSync(join(stage, archive.filename), join(release, archive.filename))
-  console.log('release/' + archive.filename, archive.integrity)
+  const asset = 'gemux-' + version + '.tgz'
+  renameSync(join(stage, archive.filename), join(release, asset))
+  console.log('release/' + asset, archive.integrity)
 } finally {
   rmSync(stage, { recursive: true, force: true })
 }

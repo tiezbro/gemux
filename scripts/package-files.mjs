@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 export const publicFiles = [
-  'LICENSE', 'NOTICE', 'SECURITY.md', 'README.md', 'README.zh-CN.md', 'gemux.example.yaml',
+  'LICENSE', 'NOTICE', 'SECURITY.md', 'CHANGELOG.md', 'README.md', 'README.zh-CN.md', 'gemux.example.yaml',
   'examples/pi/gemux.js', 'examples/pi/README.md',
   ...['checks', 'connections', 'gemux', 'handoff', 'overview', 'preferences', 'timeline']
     .map(name => 'assets/readme/' + name + '.png'),

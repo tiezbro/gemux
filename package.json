@@ -1,5 +1,5 @@
 {
-  "name": "gemux",
+  "name": "@tiezbro/gemux",
   "version": "0.1.0",
   "private": true,
   "description": "Gemini multiplexer for controlled development tasks",

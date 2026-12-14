@@ -20,7 +20,8 @@ try {
   assert.equal(new Set(files).size, files.length, 'Repeated path in npm archive')
   checkFiles(files)
   const published = JSON.parse(execFileSync('tar', ['-xOzf', tarball, 'package/package.json'], { encoding: 'utf8' }))
-  assert.equal(published.name, 'gemux')
+  assert.equal(published.name, '@tiezbro/gemux')
+  assert.equal(published.name, project.name)
   assert.equal(published.version, project.version)
   assert.equal(published.license, 'GPL-3.0-only')
   assert.equal(published.type, 'module')
@@ -37,7 +38,7 @@ try {
   assert.match(run(gemux, ['--help']), /--self-test/)
   const flags = isBuiltin('node:sqlite') ? [] : ['--experimental-sqlite']
   run(process.execPath, [...flags, '--input-type=module', '-e',
-    "import assert from 'node:assert/strict';import { startDaemon, registerPi } from 'gemux';import pi from 'gemux/pi';" +
+    "import assert from 'node:assert/strict';import { startDaemon, registerPi } from '@tiezbro/gemux';import pi from '@tiezbro/gemux/pi';" +
     "for (const entry of [startDaemon, registerPi, pi]) assert.equal(typeof entry, 'function')"])
   const result = run(gemux, ['--self-test'])
   assert.match(result, /Read-only delegation passed over both MCP endpoints. SQLite WAL integrity verified./)

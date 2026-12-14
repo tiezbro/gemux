@@ -59,7 +59,7 @@ jobs:
           tar -xOf "$FILE" package/package.json | node --input-type=module -e '
             import { readFileSync } from "node:fs"
             const p = JSON.parse(readFileSync(0))
-            if (p.private || p.name !== "gemux" || "v" + p.version !== process.env.GITHUB_REF_NAME ||
+            if (p.private || p.name !== "@tiezbro/gemux" || "v" + p.version !== process.env.GITHUB_REF_NAME ||
                 p.repository?.url !== "git+https://github.com/" + process.env.GITHUB_REPOSITORY + ".git") process.exit(1)'
           echo "integrity=sha512-$(openssl dgst -sha512 -binary "$FILE" | openssl base64 -A)" >> "$GITHUB_OUTPUT"
 
@@ -131,15 +131,15 @@ jobs:
           sha256sum "$FILE" | cmp - SHA256SUMS
           test "$INTEGRITY" = "sha512-$(openssl dgst -sha512 -binary "$FILE" | openssl base64 -A)"
           version="${GITHUB_REF_NAME#v}"
-          status=$(curl --silent --show-error --output "$RUNNER_TEMP/packument.json" --write-out '%{http_code}' "https://registry.npmjs.org/gemux/$version")
+          status=$(curl --silent --show-error --output "$RUNNER_TEMP/packument.json" --write-out '%{http_code}' "https://registry.npmjs.org/@tiezbro%2fgemux/$version")
           case "$status" in
             404) npm publish "./$FILE" --access public --provenance --ignore-scripts ;;
             200) test "$(jq -r .dist.integrity "$RUNNER_TEMP/packument.json")" = "$INTEGRITY" ;;
             *) echo "Unexpected registry status $status"; exit 1 ;;
           esac
           for attempt in {1..10}; do
-            if test "$(npm view "gemux@$version" dist.integrity --prefer-online --fetch-retries=1)" = "$INTEGRITY"; then
-              echo "Verified gemux@$version"
+            if test "$(npm view "@tiezbro/gemux@$version" dist.integrity --prefer-online --fetch-retries=1)" = "$INTEGRITY"; then
+              echo "Verified @tiezbro/gemux@$version"
               exit 0
             fi
             sleep 6

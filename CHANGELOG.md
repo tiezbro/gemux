@@ -23,7 +23,7 @@ This first release includes a local read-only delegation you can run without a G
 Use macOS or Linux with Git, Node.js 22.5.0 or newer and npm.
 
 ```sh
-npm install --global gemux@0.1.0
+npm install --global @tiezbro/gemux@0.1.0
 gemux --version
 gemux --self-test
 ```

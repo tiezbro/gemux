@@ -13,7 +13,7 @@
   <a href="https://github.com/tiezbro/gemux/actions/workflows/ci.yml"><img alt="Continuous integration" src="https://github.com/tiezbro/gemux/actions/workflows/ci.yml/badge.svg?branch=main"></a>
 </p>
 
-<p align="center"><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a>　｜　<a href="#how">Highlights</a> · <a href="#architecture">Architecture</a> · <a href="#sessions">Session wake-up</a> · <a href="#features">Capabilities</a> · <a href="#setup">Setup</a> · <a href="#install-prompt">Install with an agent</a></p>
+<p align="center"><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a> · <a href="./CHANGELOG.md">Changelog</a>　｜　<a href="#how">Highlights</a> · <a href="#architecture">Architecture</a> · <a href="#sessions">Session wake-up</a> · <a href="#features">Capabilities</a> · <a href="#setup">Setup</a> · <a href="#install-prompt">Install with an agent</a></p>
 
 We built gemux to make the Gemini web app a **full-capability coding subagent** for the agents you already use.
 
@@ -30,6 +30,7 @@ You can switch projects while Gemini changes the code, adds tests and runs check
 | Capability | What gemux does |
 | --- | --- |
 | **Gemini takes the lead** | Gemini handles the edit, tests and checks it can perform. If the last step needs a local device, the caller takes just that step. |
+| **Task by default, Chat when you choose** | Coding tasks default to Gemini’s `Task + Neon`. You can also select `Chat`. If you request High, gemux checks that `Chat + Neon High` is available before sending the task. |
 | **Set up once** | One Google account, one Ego Lite instance and one `@gemux` connection cover approved projects and linked worktrees. No per-repository setup. |
 | **Concurrent agents** | Each keeps a separate Gemini conversation. Writes to a shared worktree take turns. Other worktrees can run in parallel. |
 | **Permission inheritance** | Gemini inherits the caller's delegable permissions. It can use the tools within that grant without asking again at each step. |

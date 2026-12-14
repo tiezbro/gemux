@@ -13,7 +13,7 @@
   <a href="https://github.com/tiezbro/gemux/actions/workflows/ci.yml"><img alt="持续集成" src="https://github.com/tiezbro/gemux/actions/workflows/ci.yml/badge.svg?branch=main"></a>
 </p>
 
-<p align="center"><a href="./README.md">English</a> · <strong>简体中文</strong>　｜　<a href="#how">核心亮点</a> · <a href="#architecture">架构图</a> · <a href="#sessions">会话唤醒</a> · <a href="#features">全能力列表</a> · <a href="#setup">部署指南</a> · <a href="#install-prompt">一键安装提示词</a></p>
+<p align="center"><a href="./README.md">English</a> · <strong>简体中文</strong> · <a href="./CHANGELOG.md">更新日志</a>　｜　<a href="#how">核心亮点</a> · <a href="#architecture">架构图</a> · <a href="#sessions">会话唤醒</a> · <a href="#features">全能力列表</a> · <a href="#setup">部署指南</a> · <a href="#install-prompt">一键安装提示词</a></p>
 
 我们做 gemux，就是想让 Gemini 网页版成为你常用 Agent 的**全能力开发子代理（Subagent）**。
 
@@ -30,6 +30,7 @@
 | 能力 | 用起来有什么不同 |
 | --- | --- |
 | **Gemini 优先开发** | 从看代码、改文件到验收交付，Gemini 先做完自己能做的部分。只差一步真机验证，原 Agent 就只接那一步。 |
+| **默认 Task，兼容 Chat** | 开发任务默认用 Gemini 的 `Task + Neon`。也可以指定 `Chat`，需要 High 时，gemux 会先确认网页支持 `Chat + Neon High` 再派单。 |
 | **一次配置，跨项目复用** | 一个 Google 账号、一个 Ego Lite 实例、一个 `@gemux`。授权范围内的新项目和关联工作树按需识别，省去逐仓库配置。 |
 | **多 Agent 并发，独立上下文** | 各有各的 Gemini 对话。对同一棵工作树的写入依次进行，另一棵树上的任务照常跑。 |
 | **权限继承** | Gemini 继承上游实际拥有且允许委派的权限。授权范围内的操作，无需每一步都来问你。 |
