@@ -145,6 +145,9 @@ function stage(root, temp, project, archive, prefix) {
     cwd: deps, timeout: 120_000, stdio: 'pipe',
     env: {
       PATH: process.env.PATH, HOME: process.env.HOME, CI: 'true', COREPACK_ENABLE_NETWORK: '0',
+      // pnpm/action-setup places the populated store under PNPM_HOME.
+      // Match the initial install without inheriting registry credentials.
+      PNPM_HOME: process.env.PNPM_HOME,
       npm_config_userconfig: '/dev/null', npm_config_globalconfig: '/dev/null', npm_config_offline: 'true',
     },
   })
