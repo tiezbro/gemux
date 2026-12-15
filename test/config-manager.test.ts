@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it, vi, type TestContext } from 'vitest'
 import { ConfigManager, type ConfigEvent } from '../src/config/manager.js'
 import { parseConfig } from '../src/config/schema.js'
+import { settings } from '../src/control/settings.js'
 
 const server = { mcp_secret: 'a'.repeat(64), admin_token: 'b'.repeat(32) }
 const agent = { id: 'host', token: 'c'.repeat(32), workspaces: ['sample'] }
@@ -60,6 +61,50 @@ it('allows declared preset uses on a trusted workspace and verifies their execut
     { allowed_write_globs: ['../other/*'] }, { allowed_write_globs: ['!src/**'] },
     { sensitive_read_allow: ['**/*.pem'] },
   ]) expect(() => parseConfig(withWorkspace(invalid))).toThrow()
+})
+
+it('requires caller-only checks to be additional ordered manual presets, never ordinary quick or fixed checks', () => {
+  const device = { cmd: 'node', args: ['device.js'], kind: 'test', usage: ['manual', 'verify'],
+    depends_on: ['unit'], min_tests: 1 }
+  const confirm = { cmd: 'node', args: ['confirm.js'], usage: ['manual'], depends_on: ['device'] }
+  const parse = (upstream_presets: string[], check = {}, verify_presets = ['check', 'unit']) =>
+    parseConfig(withWorkspace({
+      presets: { ...policy.presets, device: { ...device, ...check }, confirm },
+      gatekeeper: { verify_presets, upstream_presets },
+    }))
+  expect(parse(['device', 'confirm']).workspaces.sample.gatekeeper).toMatchObject({
+    verify_presets: ['check', 'unit'], upstream_presets: ['device', 'confirm'],
+  })
+  expect(parse(['device', 'confirm']).workspaces.sample.presets.confirm.entries).toEqual(['confirm.js'])
+  const manual = { cmd: 'python3', args: ['-I', 'verify.py'], usage: ['manual'], min_tests: undefined }
+  expect(parse(['device'], manual).workspaces.sample.presets.device.entries).toEqual(['verify.py'])
+  expect(() => parse(['device'], { ...manual, args: ['-I', '../check.py'] })).toThrow('Invalid workspaces')
+  for (const checks of [['unit'], ['unknown'], ['device', 'device'], ['confirm', 'device']]) {
+    expect(() => parse(checks)).toThrow('Invalid workspaces')
+  }
+  for (const rule of [{ usage: ['verify'] }, { usage: ['manual', 'quick', 'verify'] },
+    { targets: { files: ['optional'] } }, { depends_on: ['missing'] }]) {
+    expect(() => parse(['device'], rule)).toThrow('Invalid workspaces')
+  }
+  expect(() => parse(['device'], { depends_on: [] }, [])).toThrow('Invalid workspaces')
+  expect(() => parse(['device'], {}, ['check', 'unit', 'device'])).toThrow('Invalid workspaces')
+})
+
+it('reserves inherited worktrees for the supported native adapters, and their internal check for the runtime', () => {
+  const base = { ...agent, id: 'omp', type: 'native', adapter: 'pi', policy_source: 'host', workspaces: [] }
+  const parse = (overrides = {}) => parseConfig({ ...config, upstream_agents: [{ ...base, ...overrides }] })
+  expect(parse().upstream_agents[0].policy_source).toBe('host')
+  expect(parse({ id: 'hermes', adapter: 'stdio' }).upstream_agents[0].policy_source).toBe('host')
+  for (const invalid of [{ type: 'mock', adapter: undefined }, { type: 'mcp', adapter: undefined },
+    { id: 'pi' }, { id: 'hermes' }, { adapter: 'stdio' }, { adapter: undefined }, { policy_source: 'remote' }]) {
+    expect(() => parse(invalid)).toThrow('Invalid upstream_agents')
+  }
+  const presets = { check: { cmd: 'gemux:worktree-check', usage: ['verify'] } }
+  const forged = { trusted: true, presets, gatekeeper: { verify_presets: ['check'] } }
+  expect(() => parseConfig(withWorkspace(forged))).toThrow('Invalid workspaces')
+  expect(() => parseConfig({ ...config, discovery: { templates: {
+    forged: { approved: true, match: ['*'], policy: forged },
+  } } })).toThrow('Invalid discovery')
 })
 
 it('rejects inconsistent authority or transport settings without exposing supplied values', () => {
@@ -124,6 +169,79 @@ async function fixture(t: TestContext, yaml = source) {
   await writeFile(path, yaml)
   return { dir, path }
 }
+
+it('rejects test thresholds on commands that do not consume structured verification results', () => {
+  for (const extra of [{ min_tests: 2 }, { warnings_as_errors: true }]) {
+    for (const invalid of [checker, { ...checker, usage: ['manual'], kind: 'test' }]) {
+      expect(() => parseConfig(withWorkspace({
+        presets: { check: checker, unused: { ...invalid, ...extra } }, gatekeeper: { verify_presets: ['check'] },
+      }))).toThrow()
+    }
+  }
+})
+
+it('does not require a service restart for a legacy inactive debugging port', async t => {
+  const { path } = await fixture(t)
+  const manager = await ConfigManager.open(path, { env })
+  try {
+    await writeFile(path, source + '\negolite:\n  cdp_port: 9431\n')
+    expect(await manager.reload()).toBe(true)
+    expect(manager.pendingRestart).toBe(false)
+  } finally { manager.close() }
+})
+
+it('rejects unsafe attachment and unknown selector names before a change can be saved', async t => {
+  const { path } = await fixture(t)
+  for (const [key, code] of [
+    ['launch: attach', 'UNSAFE_ATTACH'],
+    ['selectors: { modeTaks: "#task" }', 'INVALID_CONFIG'],
+    ['selectors: { send: " " }', 'INVALID_CONFIG'],
+    ['selectors: { modeChat: "#chat" }', 'INVALID_CONFIG'],
+    ['selectors: { availableChatNeonHigh: "#high" }', 'INVALID_CONFIG'],
+    ['selectors: { thinkingHigh: "#high" }', 'INVALID_CONFIG'],
+  ]) {
+    await writeFile(path, source + '\negolite:\n  ' + key + '\n')
+    const open = ConfigManager.open(path, { env })
+    await expect(open).rejects.toMatchObject({ code })
+  }
+  await writeFile(path, source + '\negolite:\n  selectors: { modeTask: "#task", availableTaskNeon: "#neon", chooseNeon: "#select" }\n')
+  const good = await ConfigManager.open(path, { env })
+  good.close()
+})
+
+it('distinguishes a login-only browser profile from a configured default send path', async t => {
+  const { path } = await fixture(t, source + '\negolite:\n  selectors: { account: "#own", editor: "#compose" }\n')
+  const manager = await ConfigManager.open(path, { env })
+  try {
+    expect((await settings(manager, [])).config.egolite.selectors_configured).toBe(false)
+    const keys = ['account', 'editor', 'send', 'sent', 'appOption', 'appChip', 'attachment', 'active',
+      'blocked', 'uploading', 'modeTask', 'modelNeon']
+    const selectors = Object.fromEntries(keys.map(k => [k, '#' + k]))
+    await writeFile(path, source + '\negolite:\n  selectors: ' + JSON.stringify(selectors) + '\n')
+    expect(await manager.reload()).toBe(true)
+    expect((await settings(manager, [])).config.egolite.selectors_configured).toBe(true)
+    await writeFile(path, await readFile(path, 'utf8') + '  web: { mode: task, model: carbon }\n')
+    expect(await manager.reload()).toBe(true)
+    expect((await settings(manager, [])).config.egolite.selectors_configured).toBe(false)
+  } finally { manager.close() }
+})
+
+it('rejects obsolete Chat and fallback preferences at every configuration scope, even default-valued flags', () => {
+  const layers = (web: object) => [
+    { egolite: { web } },
+    { upstream_agents: [{ ...agent, web }] },
+    { workspaces: { sample: { ...config.workspaces.sample, web } } },
+    { session_preferences: { ['a'.repeat(64)]: { web } } },
+    { discovery: { templates: { demo: { match: ['*'], policy: { web } } } } },
+  ]
+  for (const valid of layers({ mode: 'task', model: 'carbon' })) {
+    expect(() => parseConfig({ ...config, ...valid })).not.toThrow()
+  }
+  for (const bad of [{ mode: 'chat' }, { thinking: 'high' }, { thinking: 'default' },
+    { allow_chat_fallback: false }, { allow_chat_fallback: true }]) {
+    for (const layer of layers(bad)) expect(() => parseConfig({ ...config, ...layer })).toThrow()
+  }
+})
 
 it('resolves only named environment sources in memory and canonicalizes relative roots', async t => {
   const { dir, path } = await fixture(t)
@@ -463,13 +581,20 @@ it('applies preferences to new delegations while keeping a changed browser profi
   const { path } = await fixture(t)
   const manager = await ConfigManager.open(path, { env })
   t.onTestFinished(() => manager.close())
-  await writeFile(path, source + 'egolite: { web: { model: neon, thinking: high } }\n')
+  await writeFile(path, source + 'egolite: { web: { mode: task, model: neon } }\n')
   expect(await manager.reload()).toBe(true)
   expect(manager.pendingRestart).toBe(false)
-  expect(manager.current.egolite.web?.thinking).toBe('high')
-  await writeFile(path, source + 'egolite: { profile: different, web: { mode: chat } }\n')
+  expect(manager.current.egolite.web).toEqual({ mode: 'task', model: 'neon' })
+  for (const legacy of ['mode: chat', 'thinking: default', 'allow_chat_fallback: false']) {
+    await writeFile(path, source + 'egolite: { web: { ' + legacy + ', model: auto } }\n')
+    expect(await manager.reload()).toBe(false)
+    expect(manager.paused).toBe(true)
+    expect(manager.current.egolite.web).toEqual({ mode: 'task', model: 'neon' })
+  }
+  await writeFile(path, source + 'egolite: { profile: different, web: { model: hydrogen } }\n')
   expect(await manager.reload()).toBe(true)
+  expect(manager.paused).toBe(false)
   expect(manager.pendingRestart).toBe(true)
-  expect(manager.current.egolite.web).toEqual({ mode: 'chat' })
+  expect(manager.current.egolite.web).toEqual({ model: 'hydrogen' })
   expect(manager.current.egolite.profile).toBeUndefined()
 })

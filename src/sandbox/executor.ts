@@ -3,8 +3,11 @@ import { stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { execa } from 'execa';
 import type { Mode, Preset, Workspace } from '../config/schema.js';
+import type { BoundCheck } from '../gatekeeper/host-check.js';
+import { worktreeCommand } from '../gatekeeper/worktree-check.js';
 import type { PathGuard } from './path-guard.js';
 import { redact } from './redactor.js';
+import { prepareRunner, requireRunner, runnerProgram, type RunnerStatus } from './runner.js';
 
 export interface ExecRequest {
   deadline?: number;
@@ -69,7 +72,7 @@ async function drain(pid: number | undefined) {
 }
 
 type ExecutionPolicy = Pick<Workspace, 'trusted' | 'presets' | 'gatekeeper'> &
-  Partial<Pick<Workspace, 'enabled' | 'modes'>>;
+  Partial<Pick<Workspace, 'enabled' | 'modes'>> & { worktree_only?: boolean };
 
 const fields = new Set(['mode', 'preset', 'usage', 'target', 'deadline', 'upstream_deadline', 'signal']);
 
@@ -77,7 +80,14 @@ export class Executor {
   constructor(
     readonly guard: PathGuard,
     readonly workspace: ExecutionPolicy,
+    readonly hostCheck?: BoundCheck,
+    readonly runner?: RunnerStatus,
   ) {}
+
+  scriptRunner(preset: string) {
+    if (this.runner?.blocked?.[preset]) refuse();
+    if (this.runner || this.workspace.worktree_only) return requireRunner(this.runner);
+  }
 
   private async argumentsFor(preset: Preset, { target, usage }: ExecRequest) {
     if (target === undefined) return preset.args;
@@ -105,7 +115,10 @@ export class Executor {
         Object.keys(request).some(key => !fields.has(key)) ||
         typeof request.preset !== 'string' || !Object.hasOwn(presets, request.preset)) refuse();
     const preset = presets[request.preset];
-    if (!preset.usage.includes(request.usage)) refuse();
+    if (preset.cmd === worktreeCommand) refuse();
+    if (!preset.usage.includes(request.usage) ||
+        (request.usage !== 'verify' && modes?.includes('exec') === false) ||
+        (request.usage === 'quick' && request.mode !== 'patch')) refuse();
     if (request.usage === 'verify' &&
         (!gatekeeper.enabled || !gatekeeper.verify_presets.includes(request.preset))) refuse();
     const args = await this.argumentsFor(preset, request);
@@ -116,22 +129,55 @@ export class Executor {
       (request.deadline ?? Infinity) - start,
       (request.upstream_deadline ?? Infinity) - start,
     );
-    if (request.signal?.aborted || !(budget > 0)) {
-      return {
-        preset: request.preset, started: false, reason: request.signal?.aborted ? 'cancelled' : 'timeout',
-        exit_code: null, duration_ms: 0, cleanup_confirmed: true, output: '', truncated: false,
-      };
+    const notStarted = (failure?: string): ExecResult => ({
+      preset: request.preset, started: false,
+      reason: request.signal?.aborted ? 'cancelled' : failure ? 'spawn_error' : 'timeout',
+      exit_code: null, duration_ms: Date.now() - start, cleanup_confirmed: true, output: failure ?? '', truncated: false,
+    });
+    if (request.signal?.aborted || !(budget > 0)) return notStarted();
+    if (preset.cmd === 'gemux:assert') {
+      if (!this.hostCheck || request.usage !== 'verify' || args.length) refuse();
+      return this.hostCheck.run(this.guard, request.preset);
     }
     if (process.platform === 'win32') refuse();
+    const runner = this.scriptRunner(request.preset);
+    if (this.hostCheck && !runner) refuse();
+    let plan: Awaited<ReturnType<typeof prepareRunner>> | undefined;
+    try {
+      if (runner) {
+        try {
+          const program = await runnerProgram(this.guard, preset.cmd);
+          plan = await prepareRunner(this.guard, program, args, start + budget, request.signal);
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (request.signal?.aborted || code === 'DEADLINE_EXPIRED') return notStarted();
+          // A quick check may follow an already committed patch. Report the
+          // missing runtime explicitly without throwing away that receipt.
+          return notStarted(code?.startsWith('RUNNER_') ? code : 'RUNNER_SETUP_FAILED');
+        }
+      }
+      await this.guard.read('.');
+      const remaining = start + budget - Date.now();
+      if (request.signal?.aborted || remaining <= 0) return notStarted();
+      return await this.launch(request, preset, cwd, args, start, remaining, plan);
+    } finally {
+      await plan?.close();
+    }
+  }
+
+  private async launch(
+    request: ExecRequest, preset: Preset, cwd: string, args: string[], start: number, budget: number,
+    plan?: Awaited<ReturnType<typeof prepareRunner>>,
+  ): Promise<ExecResult> {
     const run_id = preset.kind === 'test' ? randomBytes(16).toString('hex') : undefined;
-    const child = execa(preset.cmd, args, {
+    const child = execa(plan?.cmd ?? preset.cmd, plan?.args ?? args, {
       detached: true,
       maxBuffer: 4 * 1024 * 1024,
       cwd,
       shell: false,
       stdin: 'ignore',
       extendEnv: false,
-      env: { PATH: process.env.PATH, ...(run_id && { GEMUX_RUN_ID: run_id }) },
+      env: { ...(plan?.env ?? { PATH: process.env.PATH }), ...(run_id && { GEMUX_RUN_ID: run_id }) },
       reject: false,
       verbose: 'none',
     });

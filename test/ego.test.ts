@@ -1,6 +1,7 @@
 import { mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { runInNewContext } from 'node:vm'
 import { expect, test, vi, type TestContext } from 'vitest'
 import { EgoDriver, type EgoOptions } from '../src/browser/ego.js'
 
@@ -30,6 +31,7 @@ test('refuses an existing personal profile before launching or writing to it', a
 
 function fakeContext() {
   const context = {
+    pages: () => [],
     newCDPSession: async () => ({
       send: async () => ({ targetInfo: { type: 'page', targetId: 'target-1' } }),
       detach: async () => {},
@@ -89,6 +91,9 @@ const wake = {
 
 test('never fills a draft, uses an unrecognized mode, or sends to a cancelled tab', async t => {
   const config = await options(t)
+  // Even a caller supplying stale CSS selectors cannot opt back into old modes.
+  config.selectors.modeChat = '#modeChat'
+  config.selectors.thinkingHigh = '#thinkingHigh'
   const context = fakeContext()
   const page = {
     goto: vi.fn(), close: vi.fn(async () => {}), isClosed: () => false,
@@ -98,9 +103,14 @@ test('never fills a draft, uses an unrecognized mode, or sends to a cancelled ta
   context.newPage.mockResolvedValue(page)
   const driver = await EgoDriver.launch(config)
   const id = await driver.open()
-  await expect(driver.send(id, { ...wake, mode: 'task', thinking: 'high' }))
-    .rejects.toMatchObject({ code: 'BROWSER_CONFIG' })
-  await expect(driver.send(id, { ...wake, appMention: '@gemux extra' }))
+  for (const removed of [
+    { mode: 'chat' }, { mode: 'chat', thinking: 'high' },
+    { thinking: 'default' }, { thinking: 'high' }, { allow_chat_fallback: false }, { allow_chat_fallback: true },
+  ]) {
+    await expect(driver.send(id, { ...wake, ...removed } as typeof wake)).rejects.toMatchObject({ code: 'BROWSER_CONFIG' })
+  }
+  expect(page.evaluate).not.toHaveBeenCalled()
+  await expect(driver.send(id, { ...wake, appMention: '@gemux  extra' }))
     .rejects.toMatchObject({ code: 'BROWSER_CONFIG' })
   await expect(driver.send(id, { ...wake, signal: AbortSignal.abort() }))
     .rejects.toMatchObject({ code: 'CANCELLED' })
@@ -126,7 +136,7 @@ test('a protected page must not be closed even if the tab lease ended first', as
   await driver.shutdown()
 })
 
-test('never guesses the model or thinking level on a blocked or foreign page', async t => {
+test('never guesses the model on a blocked or foreign page', async t => {
   const config = await options(t)
   const context = fakeContext()
   const page = {
@@ -137,6 +147,33 @@ test('never guesses the model or thinking level on a blocked or foreign page', a
   const driver = await EgoDriver.launch(config)
   await expect(driver.available('foreign')).resolves.toEqual([])
   await expect(driver.available(await driver.open())).resolves.toEqual([])
+  await driver.shutdown()
+})
+
+test('advertises only complete Task options when the page starts in a different mode', async t => {
+  const config = await options(t)
+  const context = fakeContext()
+  const visible = new Set(['account', 'editor', 'modeChat', 'thinkingHigh', 'modelNeon', 'availableTaskCarbon'])
+  for (const key of visible) config.selectors[key] = '#' + key
+  const page = {
+    goto: vi.fn(), isClosed: () => false, waitForSelector: vi.fn(),
+    evaluate: async (fn: Function, args: unknown) => runInNewContext('(' + fn + ')(args)', {
+      args, location: new URL('https://gemini.google.com/app'), __name: (f: Function) => f,
+      HTMLTextAreaElement: class {}, HTMLInputElement: class {},
+      getComputedStyle: () => ({ visibility: 'visible' }),
+      document: { querySelectorAll: (selector: string) => visible.has(selector.slice(1)) ? [{
+        getClientRects: () => [{}], textContent: selector === '#account' ? config.account : '',
+        getAttribute: () => null, matches: () => false,
+      }] : [] },
+    }),
+  }
+  context.newPage.mockResolvedValue(page)
+  const driver = await EgoDriver.launch(config)
+  const id = await driver.open()
+  await expect(driver.available(id)).resolves.toEqual([{ mode: 'task', model: 'carbon' }])
+  visible.delete('modeChat')
+  visible.add('modeTask')
+  await expect(driver.available(id)).resolves.toEqual([{ mode: 'task', model: 'neon' }, { mode: 'task', model: 'carbon' }])
   await driver.shutdown()
 })
 

@@ -1,5 +1,5 @@
-// From a built checkout: node scripts/pi-smoke.mjs /path/to/node_modules/@earendil-works/pi-coding-agent [--handoff]
-// Uses an existing Pi SDK (tested on 1.10.0). Only the Gemini executor is synthetic.
+// node scripts/pi-smoke.mjs /path/to/@earendil-works/pi-coding-agent [--source] [--handoff|--takeover]
+// The Pi SDK and both MCP listeners are real. The executor and optional model are offline fixtures.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -16,7 +16,8 @@ function stage() {
   }
   const cwd = mkdtempSync(join(tmpdir(), 'gemux-pi-smoke-'))
   try {
-    execFileSync(process.execPath, [import.meta.filename, dir, '--isolated', ...process.argv.slice(3)], {
+    const source = process.argv.some(a => a === '--source' || a === '--takeover') ? ['--import', import.meta.resolve('tsx')] : []
+    execFileSync(process.execPath, [...source, import.meta.filename, dir, '--isolated', ...process.argv.slice(3)], {
       cwd, timeout: 60_000, stdio: 'inherit',
       env: {
         PATH: process.env.PATH, HOME: cwd, PI_OFFLINE: '1', PI_CODING_AGENT_DIR: join(cwd, 'agent'),
@@ -28,8 +29,72 @@ function stage() {
   }
 }
 
+// A deterministic provider exercises Pi's actual tool validation, lifecycle
+// hooks and persistence. No developer action runs in this provider.
+async function syntheticModel(ModelRuntime, agentDir) {
+  const sdkRoot = realpathSync(process.argv[2])
+  const ai = [join(sdkRoot, 'node_modules', '@earendil-works'), join(sdkRoot, '..')]
+    .map(base => join(base, 'pi-ai', 'dist', 'index.js')).find(existsSync)
+  assert.ok(ai, 'The takeover smoke needs the SDK’s pi-ai package.')
+  const { createAssistantMessageEventStream } = await import(pathToFileURL(ai).href)
+  const modelRuntime = await ModelRuntime.create({
+    authPath: join(agentDir, 'auth.json'), modelsPath: null, modelsStorePath: join(agentDir, 'cache.json'),
+    allowModelNetwork: false, refreshOnCreate: false,
+  })
+  const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+  let calls = 0
+  modelRuntime.registerProvider('gemux-fixture', {
+    api: 'gemux-fixture', baseUrl: 'https://fixture.invalid', apiKey: 'offline',
+    models: [{ id: 'offline', name: 'Offline', reasoning: false, input: ['text'], cost, contextWindow: 65536, maxTokens: 1024 }],
+    streamSimple(model, context) {
+      const stream = createAssistantMessageEventStream()
+      const message = {
+        role: 'assistant', api: model.api, provider: model.provider, model: model.id,
+        usage: { ...cost, totalTokens: 0, cost: { ...cost, total: 0 } },
+        stopReason: 'pending', timestamp: Date.now(), content: [],
+      }
+      const partial = { contentIndex: 0, partial: message }
+      stream.push({ type: 'start', partial: message })
+      const delegation_id = JSON.stringify(context.messages).match(/with delegation_id ([a-f0-9-]+)/)?.[1]
+      const prior = context.messages.filter(m => m.role === 'toolResult')
+      const read = prior[0] && !prior[0].isError ? JSON.parse(prior[0].content[0].text).items?.[0] : undefined
+      const next = [
+        ['batch_read', { items: [{ path: 'test.txt' }] }],
+        ['safe_patch', { plan_version: 1, step_id: 'change', edits: [{
+          path: 'test.txt', old_str: read?.text, new_str: 'After takeover.', expected_sha256: read?.sha256,
+        }] }],
+        ['submit_turn', { action: 'verify' }],
+        ['finish_handoff', { body: 'Verified by Pi.' }],
+      ][calls++]
+      if (next && delegation_id && !prior.some(m => m.isError)) {
+        const [tool, args] = next
+        const toolCall = { type: 'toolCall', id: 'fixture-' + calls, name: 'gemux_takeover', arguments: { delegation_id, tool, args } }
+        message.content.push(toolCall)
+        stream.push({ type: 'toolcall_start', ...partial })
+        stream.push({ type: 'toolcall_delta', delta: JSON.stringify(toolCall.arguments), ...partial })
+        stream.push({ type: 'toolcall_end', toolCall, ...partial })
+        message.stopReason = 'toolUse'
+      } else {
+        const text = prior.at(-1)?.content[0].text || 'No tool outcome'
+        message.content.push({ type: 'text', text })
+        stream.push({ type: 'text_start', ...partial })
+        stream.push({ type: 'text_delta', delta: text, ...partial })
+        stream.push({ type: 'text_end', content: text, ...partial })
+        message.stopReason = 'stop'
+      }
+      stream.push({ type: 'done', reason: message.stopReason, message })
+      stream.end()
+      return stream
+    },
+  })
+  const model = modelRuntime.getModel('gemux-fixture', 'offline')
+  assert.ok(model)
+  return { modelRuntime, model, tools: ['read', 'edit', 'gemux_takeover'] }
+}
+
 async function verify() {
-  const handoff = process.argv[4] === '--handoff'
+  const takeover = process.argv.includes('--takeover')
+  const handoff = takeover || process.argv.includes('--handoff')
   const originalFetch = globalThis.fetch
   const allowed = new Set()
   let refused = 0
@@ -41,9 +106,11 @@ async function verify() {
     }
     return originalFetch(input, { ...init, redirect: 'error' })
   }
-  const { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } =
+  const { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } =
     await import(pathToFileURL(join(process.argv[2], 'dist/index.js')).href)
-  const { startDaemon, registerPi, createPiNorth } = await import('../dist/index.js')
+  const { startDaemon, registerPi, createPiNorth } = process.argv.includes('--source')
+    ? { ...await import('../src/daemon.ts'), ...await import('../src/hosts/pi.ts') }
+    : await import('../dist/index.js')
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js')
   const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js')
   const cwd = resolve('fixture')
@@ -57,10 +124,21 @@ async function verify() {
   const agent = 'pi'
   const token = () => randomBytes(32).toString('hex')
   const env = { HOST: token(), SOUTH: token(), ADMIN: token() }
+  const paths = ['test.txt']
+  const verification = takeover ? (await import('../src/gatekeeper/host-check.ts')).fixedChecks([{
+    root: cwd, paths, check(files) {
+      return files['test.txt'] === 'After takeover.' ? { passed: 1, assertions: [] }
+        : { passed: 0, assertions: [{ file: 'test.txt', line: 1, column: 1, message: 'Missing change' }] }
+    },
+  }]) : undefined
   writeFileSync(configPath, JSON.stringify({
     server: { mcp_secret: '${SOUTH}', admin_token: '${ADMIN}' },
     upstream_agents: [{ id: agent, type: 'native', adapter: 'pi', token: '${HOST}', workspaces: ['demo'] }],
-    workspaces: { demo: { root: cwd, turn_timeout_sec: 10 } },
+    workspaces: { demo: takeover ? {
+      root: cwd, trusted: true, modes: ['readonly', 'patch'], allowed_write_globs: paths, turn_timeout_sec: 15,
+      presets: { fixture: { cmd: 'gemux:assert', kind: 'test', usage: ['verify'], min_tests: 1, inputs: paths } },
+      gatekeeper: { verify_presets: ['fixture'] },
+    } : { root: cwd, turn_timeout_sec: 10 } },
   }))
   let wakes = 0
   async function dispatch({ turn_id, executor }) {
@@ -76,8 +154,11 @@ async function verify() {
         requestInit: { headers: { authorization: 'Bearer ' + executor } },
       }))
       const claim = await south('claim_turn')
-      assert.equal(claim.mode, 'readonly')
+      assert.equal(claim.mode, takeover ? 'patch' : 'readonly')
       const { items } = await south('batch_read', { items: [{ path: 'test.txt' }] })
+      if (takeover) await south('submit_turn', {
+        action: 'plan', operation_id: 'plan', plan: { version: 1, steps: [{ id: 'change', description: 'Update test.txt', paths }] },
+      })
       if (handoff) {
         await south('submit_turn', { action: 'handoff', operation_id: 'return', reason: 'Needs local confirmation' })
       } else {
@@ -89,7 +170,7 @@ async function verify() {
   }
   const daemon = await startDaemon({
     configPath, stateDir: resolve('state'), env, testLoopback: true,
-    dispatcher: { dispatch, stop() {}, async probe() { return 'stopped' } },
+    dispatcher: { dispatch, verification, stop() {}, async probe() { return 'stopped' } },
   })
   let session
   try {
@@ -97,13 +178,17 @@ async function verify() {
     const remote = createPiNorth({ agent, token: env.HOST, testLoopbackUrl: daemon.northUrl })
     const sessionManager = SessionManager.create(cwd, resolve('sessions'))
     let admitted = 0
+    const acknowledged = new Set()
     const north = {
-      north(actor, name, args, signal) {
-        admitted++
+      async north(actor, name, args, signal) {
+        if (args.action !== 'acknowledge') admitted++
         const saved = SessionManager.open(sessionManager.getSessionFile()).getBranch()
         assert.ok(saved.some(e => e.type === 'custom' && e.customType === 'gemux.receipt' &&
           e.data.delegation_id === actor.delegation_id && e.data.branch_id === actor.branch_id))
-        return remote.north(actor, name, args, signal)
+        const result = await remote.north(actor, name, args, signal)
+        if (args.action === 'acknowledge' && result.delivery?.host_received && !result.delivery.displayed &&
+            result.delivery.sha256 === args.receipt_sha256) acknowledged.add(actor.delegation_id)
+        return result
       },
     }
     const options = { cwd, agentDir, settingsManager: SettingsManager.inMemory({}, { projectTrusted: true }) }
@@ -114,7 +199,8 @@ async function verify() {
     })
     await resourceLoader.reload()
     assert.equal(resourceLoader.getExtensions().errors.length, 0)
-    const host = await createAgentSession({ ...options, sessionManager, resourceLoader, noTools: 'all' })
+    const selected = takeover ? await syntheticModel(ModelRuntime, agentDir) : { noTools: 'all' }
+    const host = await createAgentSession({ ...options, sessionManager, resourceLoader, ...selected })
     session = host.session
     const failures = []
     await session.bindExtensions({ onError(event) { failures.push(event.error) } })
@@ -126,6 +212,25 @@ async function verify() {
     assert.equal(admitted, 0)
     assert.equal(wakes, 0)
     sessionManager.appendMessage({ role: 'user', content: 'Synthetic history', timestamp: Date.now() })
+    if (takeover) {
+      await session.prompt('/gemux Implement the synthetic change')
+      await session.waitForIdle()
+      assert.deepEqual(failures, [])
+      const branch = SessionManager.open(sessionManager.getSessionFile()).getBranch()
+      const messages = branch.filter(e => e.type === 'message').map(e => e.message)
+      const results = messages.filter(m => m.role === 'toolResult')
+      assert.equal(messages.filter(m => m.role === 'user').length, 1)
+      assert.equal(messages.filter(m => m.role === 'assistant').length, 5)
+      assert.equal(results.filter(r => r.toolName === 'gemux_takeover' && !r.isError).length, 4)
+      assert.equal(results.at(-1).details.status, 'completed')
+      assert.equal(results.at(-1).details.owner, 'upstream')
+      assert.equal(readFileSync(join(cwd, 'test.txt'), 'utf8'), 'After takeover.')
+      assert.equal(acknowledged.size, 1)
+      assert.equal(wakes, 1)
+      assert.equal(refused, 0)
+      console.log('Pi SDK, both loopback MCP endpoints, synthetic executor and model: 1 wake, 4 takeover tools, 1 verified change, 1 durable receipt.')
+      return
+    }
     const command = async text => {
       await session.prompt(text)
       assert.equal(failures.length, 0, 'Pi extension command failed')
@@ -149,8 +254,11 @@ async function verify() {
       const second = await command('/gemux Second command')
       assert.ok(first.details.binding_id)
       assert.equal(first.details.binding_id, second.details.binding_id)
-      const recovered = await command('/gemux-resume ' + first.details.delegation_id)
-      assert.equal(recovered.content, body)
+      await session.prompt('/gemux-resume ' + first.details.delegation_id)
+      assert.equal(failures.length, 0)
+      const persisted = SessionManager.open(sessionManager.getSessionFile()).getBranch()
+      assert.deepEqual(persisted.filter(e => e.customType === 'gemux' &&
+        e.details.delegation_id === first.details.delegation_id).map(e => e.content), [body])
       assert.equal(wakes, 2)
       const question = await command('/gemux Clarify')
       assert.equal(question.details.next_action, 'needs_input')
@@ -160,9 +268,10 @@ async function verify() {
       assert.equal(wakes, 4)
     }
     assert.equal(admitted, handoff ? 3 : 5)
+    assert.equal(acknowledged.size, handoff ? 1 : 3)
     assert.equal(sessionManager.getEntries().some(entry => entry.message?.role === 'assistant'), false)
     assert.equal(refused, 0)
-    console.log(`Pi SDK, both loopback MCP endpoints, synthetic executor: ${admitted} commands, ${wakes} wakes, 0 model turns.`)
+    console.log(`Pi SDK, both loopback MCP endpoints, synthetic executor: ${admitted} commands, ${wakes} wakes, ${acknowledged.size} durable receipts, 0 model turns.`)
   } finally {
     session?.dispose()
     await daemon.close()

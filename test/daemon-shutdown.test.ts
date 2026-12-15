@@ -248,7 +248,7 @@ test.each(['SIGTERM', 'SIGINT'] as const)('%s drains a running verification and 
   }
 }, 15000)
 
-test('a web runtime cannot open an arbitrary user profile, accept a raw CDP attachment, or default to an unproved source', async () => {
+test('a web runtime cannot open an arbitrary user profile, accept a raw CDP attachment, or start a missing executable', async () => {
   const { configPath, stateDir, envFile, root } = await fixture()
   const config = JSON.parse(await readFile(configPath, 'utf8'))
   const options = { configPath, stateDir, envFile, testLoopback: true, env: { BROWSER_ACCOUNT: 'owner@example.invalid' } }
@@ -264,6 +264,6 @@ test('a web runtime cannot open an arbitrary user profile, accept a raw CDP atta
   }
   await check({ ...base, profile: root }, 'INVALID_CONFIG')
   await check({ ...base, profile: '../personal' }, 'INVALID_CONFIG')
-  await check({ ...base, profile: 'dedicated' }, 'SOURCE_UNVERIFIED')
+  await check({ ...base, profile: 'dedicated' }, 'BROWSER_START_FAILED')
   await check({ launch: 'attach' }, 'UNSAFE_ATTACH')
 })

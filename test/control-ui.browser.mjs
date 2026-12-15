@@ -1,0 +1,926 @@
+// node --import tsx test/control-ui.browser.mjs [screenshot-directory]
+// Local integration test. A temporary config, SQLite database, credentials and browser profile
+// exercise the real HTTP/session and config paths. No provider, user service or real task is contacted.
+import assert from 'node:assert/strict'
+import { copyFile, mkdir, mkdtemp, realpath, readFile, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { randomBytes } from 'node:crypto'
+import { setTimeout as pause } from 'node:timers/promises'
+import { chromium } from 'playwright-core'
+import { ConfigManager } from '../src/config/manager.ts'
+import { Store } from '../src/store/repositories.ts'
+import { startConsole } from '../src/control-web/index.ts'
+import { Engine } from '../src/core/engine.ts'
+import { HostBridge } from '../src/browser/bridge.ts'
+import { BridgeClient } from '../src/browser/bridge-client.ts'
+import { TunnelHealth } from '../src/control/tunnel-health.ts'
+import { listenMcp } from '../src/mcp/server.ts'
+
+const shots = process.argv[2]
+const dir = await realpath(await mkdtemp(join(tmpdir(), 'gemux-ui-')))
+const stateDir = join(dir, 'state')
+const path = join(dir, 'gemux.yaml')
+let browser, consoleWeb, server, config, store, tunnel, bridge, engine
+function history() {
+  // Store event timestamps, not the latest list refresh time, drive the chart.
+  const clock = Date.now
+  const now = clock()
+  const samples = [
+    ['completed', '补充边界测试', 'test/bounds', 540, 420],
+    ['completed', '记录接口变更', 'docs/protocol', 470, 279],
+    ['queued', '更新键盘操作说明', 'feature/navigation', 40],
+    ['active', '检查依赖顺序', 'test/checks', 68],
+    ['active', '修复配置回读', 'fix/config', 275],
+    ['active', '检查导航焦点', 'feature/navigation', 158],
+  ]
+  try {
+    samples.forEach(([status, prompt, branch, start, end], i) => {
+      Date.now = () => now - (6 - i) * 1000
+      const identity = String(i + 1).repeat(64)
+      const tree_id = String(i === 2 ? 5 : i).repeat(64)
+      const { binding_id } = store.bind({ identity, tree_id })
+      const delegation_id = 'ui-' + i
+      store.createDelegation({
+        binding_id, delegation_id, signature: 'request', caller: 'local', status,
+        data: {
+          agent: i === 0 ? 'hermes' : i % 2 ? 'pi' : 'claude', mode: 'patch',
+          workspace: i === 0 ? 'host-' + 'b'.repeat(24) : 'ui.test', branch,
+          owner: i === 4 ? 'repair' : 'developer', next_action: 'none', identity, session: 'private-id',
+          request: { prompt: prompt + '\nprivate detail' },
+          web: i === 5 ? { mode: 'chat', model: 'neon', thinking: 'high' } : { mode: 'task', model: 'neon' },
+          progress: {
+            plan: { steps: ['读取现有状态', '更新实现', '运行检查'].map((description, id) => ({ id: String(id), description })) },
+            completed: end ? ['0', '1', '2'] : status === 'queued' ? [] : ['0', '2'],
+            patches: [{ paths: ['src/forms/input.ts', 'test/units.ts'] }],
+          },
+          delivery: end ? { source: 'original', host_received: true, displayed: false, bytes: 6, body: 'hidden' } : undefined,
+        },
+      })
+      if (status === 'queued') return
+      Date.now = () => now - start * 1000
+      store.audit({ delegation_id, kind: 'stage_started' })
+      if (end) {
+        Date.now = () => now - end * 1000
+        store.audit({ delegation_id, kind: 'delivery' })
+      }
+    })
+  } finally { Date.now = clock }
+}
+try {
+  const source = [
+    'server:', '  mcp_secret: ${SOUTH}', '  admin_token: ${ADMIN}', 'upstream_agents:',
+    '  - id: pi', '    type: native', '    adapter: pi', '    token: ${CLIENT}', '    workspaces: [ui.test]',
+    '    templates: [managed]',
+    '  - id: claude', '    type: native', '    adapter: stdio', '    token: ${STDIO}', '    workspaces: [ui.test]',
+    '  - id: omp', '    type: native', '    adapter: pi', '    token: ${OMP}', '    workspaces: [ui.test]',
+    '  - id: hermes', '    type: native', '    adapter: stdio', '    token: ${HERMES}',
+    '    policy_source: host', '    workspaces: []',
+    'workspaces:', '  ui.test:', '    root: ./workspace', '    trusted: true', '    presets:',
+    '      lint: {cmd: node, args: [--version], usage: [verify], kind: check}',
+    '      suite: {cmd: node, args: [--version], usage: [verify], kind: test, depends_on: [lint]}',
+    'discovery:', '  trusted_roots: [./projects]', '  monorepo_globs: ["*"]', '  exclude: [excluded]',
+    '  templates:', '    managed:', '      approved: true', '      match: [managed]',
+    '      policy: {review: required, gatekeeper: {max_self_heal_retries: 0}}',
+    'bridge: {port: 8792, public_origin: https://stable.example.test}', '',
+  ].join('\n')
+  const token = () => randomBytes(32).toString('hex')
+  await mkdir(join(dir, 'workspace'))
+  await mkdir(join(dir, 'projects'))
+  await writeFile(path, source)
+  config = await ConfigManager.open(path, { stateDir, env: {
+    SOUTH: token(), ADMIN: token(), CLIENT: token(), STDIO: token(), OMP: token(), HERMES: token(),
+  } })
+  store = new Store(stateDir)
+  const clipboard = []
+  // Load actual adapter files into an isolated package layout. The UI only
+  // manages configuration files. It must not run a user CLI or access $HOME.
+  const pkg = join(dir, 'package')
+  const cliPath = join(pkg, 'dist/cli.js')
+  await mkdir(dirname(cliPath), { recursive: true })
+  for (const file of [cliPath, join(pkg, 'dist/index.js')]) await writeFile(file, "throw Error('Not a CLI fixture')")
+  for (const file of ['omp/gemux.js', 'hermes/__init__.py', 'hermes/north.mjs', 'hermes/plugin.yaml']) {
+    const to = join(pkg, 'examples', file)
+    await mkdir(dirname(to), { recursive: true })
+    await copyFile(new URL('../examples/' + file, import.meta.url), to)
+  }
+  const pairing = token()
+  bridge = new HostBridge({ token: pairing, pages: store.pages, maxTabs: 12, capacity: 8 })
+  const host = new BridgeClient({ token: pairing, url: await bridge.listen({ port: 0 }) })
+  engine = new Engine({ store, config, dispatcher: bridge })
+  let returned = false
+  tunnel = new TunnelHealth(config.current, async (url, signal) => {
+    // Only the edge is replaced. Forward the generated credential-free path
+    // through the real south listener so an arbitrary 404 cannot pass the check.
+    if (url.origin !== 'https://stable.example.test' || url.pathname.includes(config.current.server.mcp_secret)) return false
+    const response = await fetch(new URL(url.pathname, server.southUrl), { signal, redirect: 'error' })
+    returned = response.status === 404 && (await response.text()) === ''
+    return returned
+  })
+  consoleWeb = await startConsole({ stateDir, config, store, engine, tunnel, onboarding: { home: dir, cliPath },
+    runtime: () => ({ primaryLinked: engine.primaryLinked, web: bridge.connected, executor: bridge.connected, hostTabLimit: bridge.hostTabLimit,
+      concurrency: bridge.capacity, tabs: bridge.tabCount }), writeClipboard: async value => { clipboard.push(value) } })
+  server = await listenMcp({ config: () => config.current, host: engine,
+    testLoopback: true, console: consoleWeb, tunnel, nativeCall: engine.nativeSouth.bind(engine) })
+  const origin = new URL(server.northUrl).origin
+  browser = await chromium.launch({ channel: 'chrome', headless: true })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, colorScheme: 'light' })
+  page.setDefaultTimeout(4500)
+  const failures = []
+  page.on('pageerror', error => failures.push(error.message))
+  page.on('console', message => { if (/Content Security Policy/i.test(message.text())) failures.push('CSP') })
+  await page.route('**/*', route => {
+    if (new URL(route.request().url()).origin === origin) return route.continue()
+    failures.push('External request')
+    return route.abort()
+  })
+  const shot = async name => {
+    if (!shots) return
+    await mkdir(shots, { recursive: true })
+    await page.mouse.move(1, 1)
+    const modal = await page.locator('dialog[open]').count() > 0
+    // The fixed skip link sits above the viewport until focused. Capture
+    // full-page shots from the top so its off-screen box stays out of the image.
+    const scroll = !modal && await page.evaluate(() => window.scrollY)
+    if (scroll) await page.evaluate(() => window.scrollTo(0, 0))
+    try {
+      await page.screenshot({ path: join(shots, name + '.png'), fullPage: !modal, animations: 'disabled' })
+    } finally {
+      if (scroll) await page.evaluate(y => window.scrollTo(0, y), scroll)
+    }
+  }
+  const click = (name, container = page) => container.getByRole('button', { name, exact: true }).click()
+  const drill = (name, container = page) => container.getByRole('button', { name }).click()
+  const stable = () => page.waitForFunction(() => !document.body.hasAttribute('aria-busy'))
+  const fits = async (width, height = 850) => {
+    await page.setViewportSize({ width, height })
+    const problems = await page.evaluate(async () => {
+      await new Promise(requestAnimationFrame)
+      const containers = document.querySelectorAll('.card, .modal-body, .detail-body, .unit, .toolbar, .titlebar, .tasks, .lane, footer, .rail, html')
+      const issues = [...containers].filter(n => n.clientWidth && n.scrollWidth > n.clientWidth + 2)
+        .map(n => [n.className || n.tagName, n.clientWidth, n.scrollWidth])
+      if (innerWidth <= 750) for (const title of document.querySelectorAll('.bar-title')) {
+        if (title.clientHeight < 14 || !title.clientWidth) issues.push('Collapsed timeline title')
+      }
+      return issues
+    })
+    assert.deepEqual(problems, [], 'overflow at ' + width + ': ' + JSON.stringify(problems))
+  }
+  const sheet = page.getByRole('dialog')
+  const applyDraft = async () => {
+    await click('预览并应用')
+    await click('应用配置', sheet)
+    await stable()
+    await sheet.waitFor({ state: 'hidden' })
+  }
+  const link = name => page.getByRole('navigation').getByRole('button', { name, exact: true }).click()
+  const firstPassword = token()
+  const password = ' ' + token() + ' '
+  let passwordChanges = 0
+  page.on('request', req => {
+    if (req.url() === origin + '/console-api/login' && req.postDataJSON()?.action === 'change-password') passwordChanges++
+  })
+  const input = label => sheet.getByLabel(label, { exact: true })
+  const signIn = async value => {
+    await click('登录控制台')
+    assert.equal(await input('账号').inputValue(), 'admin')
+    assert.equal(await input('账号').getAttribute('autocomplete'), 'username')
+    assert.equal(await input('密码').getAttribute('autocomplete'), 'current-password')
+    assert.equal(await input('密码').getAttribute('type'), 'password')
+    await input('密码').fill(value)
+    await click('登录', sheet)
+    await stable()
+  }
+  const login = async () => {
+    await signIn(password)
+    await page.getByRole('button', { name: '退出', exact: true }).waitFor()
+  }
+  await page.goto(origin)
+  await page.getByText('只读状态', { exact: false }).waitFor()
+  assert(!await page.getByText('ui.test').count())
+  await signIn('123456')
+  await click('退出登录', sheet)
+  await stable()
+  await signIn('123456')
+  await sheet.getByText('确认首次登录').waitFor()
+  const setupId = await sheet.locator('#setup-id').innerText()
+  assert.match(setupId, /^[a-f0-9]{24}$/i)
+  await fits(320, 580)
+  await shot('password-confirm-device')
+  await page.reload()
+  assert.equal(await sheet.locator('#setup-id').innerText(), setupId)
+  const approval = await fetch(origin + '/console-api/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', origin },
+    body: JSON.stringify({ action: 'approve-setup', setupId, code: (await readFile(join(stateDir, 'console-login'), 'utf8')).trim() }),
+  })
+  assert.equal(approval.status, 200)
+  await sheet.getByText('设置管理员密码').waitFor()
+  assert([401, 403].includes(await page.evaluate(async () => (await fetch('/console-api/config')).status)))
+  await page.reload()
+  await sheet.getByText('设置管理员密码').waitFor()
+  assert.equal(await input('当前密码').count(), 0)
+  assert.equal(await input('新密码').getAttribute('autocomplete'), 'new-password')
+  assert.equal(await input('确认新密码').getAttribute('autocomplete'), 'new-password')
+  await fits(320, 580)
+  await shot('password-first')
+  await click('显示新密码', sheet)
+  assert.equal(await input('新密码').getAttribute('type'), 'text')
+  await click('隐藏新密码', sheet)
+  assert.equal(await input('新密码').getAttribute('type'), 'password')
+  await input('新密码').fill('123456')
+  await input('确认新密码').fill('123456')
+  await click('保存密码', sheet)
+  await sheet.getByRole('alert').waitFor()
+  assert.equal(await input('新密码').getAttribute('aria-invalid'), 'true')
+  await input('新密码').fill(firstPassword)
+  await input('确认新密码').fill(password)
+  await click('保存密码', sheet)
+  await sheet.getByText(/不一致/).waitFor()
+  assert.equal(passwordChanges, 0)
+  await input('确认新密码').fill(firstPassword)
+  await input('确认新密码').press('Enter')
+  await sheet.waitFor({ state: 'hidden' })
+  await stable()
+  assert.equal(passwordChanges, 1)
+  await link('设置')
+  const noticesAtSetup = page.getByRole('switch', { name: '重要通知' })
+  await noticesAtSetup.click()
+  const pendingNotice = await noticesAtSetup.getAttribute('aria-checked')
+  await page.getByLabel('设置范围').selectOption('ui.test')
+  await click('修改密码')
+  await fits(375, 620)
+  await shot('password-change')
+  assert.equal(await input('当前密码').getAttribute('autocomplete'), 'current-password')
+  await input('当前密码').fill('123456')
+  await input('新密码').fill(password)
+  await input('确认新密码').fill(password)
+  await click('保存密码', sheet)
+  await sheet.getByText(/当前密码不正确/).waitFor()
+  await input('当前密码').fill(firstPassword)
+  const attempted = passwordChanges
+  await input('确认新密码').evaluate(field => { field.form.requestSubmit(); field.form.requestSubmit() })
+  await sheet.waitFor({ state: 'hidden' })
+  await stable()
+  assert.equal(passwordChanges, attempted + 1)
+  assert.equal(await page.getByLabel('设置范围').inputValue(), 'ui.test')
+  await page.getByLabel('设置范围').selectOption('')
+  assert.equal(await noticesAtSetup.getAttribute('aria-checked'), pendingNotice)
+  assert.equal(await readFile(path, 'utf8'), source)
+  await noticesAtSetup.click()
+  await click('退出')
+  await click('退出', sheet)
+  await stable()
+  await signIn(firstPassword)
+  await sheet.getByText(/账号或密码不正确/).waitFor()
+  await click('取消', sheet)
+  await fits(1440, 960)
+  await login()
+  await link('概览')
+  console.log('PASS mandatory first password, password change with draft, rejected old password, fresh login')
+  await page.getByText('尚无委派记录').waitFor()
+  await shot('empty')
+  history()
+  await click('刷新')
+  await page.locator('[data-task="ui-5"]').waitFor()
+  assert.equal(await page.locator('[data-task]').count(), 6)
+  await shot('overview')
+  await page.keyboard.press('/')
+  await page.locator('#query').fill('NAVIGATION')
+  assert.equal(await page.locator('[data-task]').count(), 2)
+  await page.locator('#query').fill('absent')
+  await page.getByText('没有匹配的委派').waitFor()
+  await click('显示全部')
+  await click('等待中')
+  assert.equal(await page.locator('[data-task]').count(), 1)
+  await click('全部')
+  await page.locator('[data-task="ui-5"]').click()
+  await page.locator('#task-title').waitFor()
+  await page.getByText('工作树详情', { exact: true }).click()
+  await page.getByText('Chat · Neon High', { exact: true }).waitFor()
+  await page.getByText('工作树详情', { exact: true }).click()
+  assert.deepEqual(await page.locator('.plan li.checked').allTextContents(), ['已完成读取现有状态', '已完成运行检查'])
+  await shot('detail')
+  await page.getByText('验收与交付记录').click()
+  await page.keyboard.press('ArrowRight')
+  await page.waitForSelector('.timeline')
+  assert.equal(await page.locator('.detail-body details[open]').count(), 1)
+  await click('下一项')
+  await page.locator('.detail-title h2').getByText('修复配置回读').waitFor()
+  assert.equal(await page.locator('.detail-body details[open]').count(), 0)
+  await fits(1040)
+  await page.keyboard.press('/')
+  await page.locator('#query').fill('no-match')
+  await page.getByText('所选委派不在当前结果中').waitFor()
+  await page.keyboard.press('Escape')
+  await fits(1039)
+  await page.waitForSelector('#drawer[open]')
+  await fits(375)
+  await shot('drawer')
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('#drawer', { state: 'detached' })
+  await click('切换深色')
+  for (const width of [320, 374, 375, 750, 751, 880, 989, 1040, 1440]) {
+    await fits(width)
+    if (width === 375 || width === 1440) await shot('timeline-' + width)
+  }
+  assert.equal(await page.locator('.tracks').count(), 5)
+  await click('切换浅色')
+  await click('列表')
+  for (const width of [320, 374, 375, 750, 751, 880, 989, 1040, 1440]) {
+    await fits(width)
+    if (width === 375) await shot('list-375')
+  }
+  await click('暂停新委派')
+  await sheet.getByText('server.pause_new').waitFor()
+  await click('放弃草稿', sheet)
+  await click('放弃修改', sheet)
+  await stable()
+  assert(!config.current.server.pause_new)
+  console.log('PASS task views, filters, detail, keyboard, responsive layouts, pause preview')
+  await link('设置')
+  await link('验收与审计')
+  await click('减少一次')
+  await click('预览并应用')
+  await sheet.getByText('server.max_self_heal_retries').waitFor()
+  assert.equal(await readFile(path, 'utf8'), source)
+  await click('应用配置', sheet)
+  await stable()
+  await sheet.waitFor({ state: 'hidden' })
+  assert.equal(config.current.server.max_self_heal_retries, 2)
+  assert.equal((await config.backups()).length, 1)
+  assert.equal(await host.poll(7), null)
+  await host.archived([], 0)
+  await click('刷新')
+  await link('浏览器与资源')
+  assert(await page.getByRole('switch', { name: '后台运行' }).isDisabled())
+  assert(await page.getByLabel('浏览器驻留').isDisabled())
+  assert.equal(await page.getByText('由独立宿主管理', { exact: true }).count(), 2)
+  await page.getByText(/当前生效上限 7 · 资源紧张/).waitFor()
+  await page.getByText(/当前生效上限 7 · 同一棵/).waitFor()
+  await page.getByLabel('标签上限').selectOption('2')
+  await page.getByLabel('并发上限').selectOption('4')
+  assert.equal(await page.getByLabel('并发上限').inputValue(), '')
+  await click('预览并应用')
+  await click('放弃草稿', sheet)
+  await click('放弃修改', sheet)
+  await sheet.waitFor({ state: 'hidden' })
+  assert.equal(config.configured.egolite.max_tabs, undefined)
+  await link('接入')
+  const hostState = (name, pattern) => page.locator('.agent-list .unit')
+    .filter({ has: page.getByRole('button', { name: name + ' 管理', exact: true }) })
+    .filter({ hasText: pattern }).waitFor()
+  await hostState('OMP', /服务端已登记.*客户端未安装/)
+  await hostState('Hermes', /服务端已登记.*客户端未安装/)
+  await click('Hermes 管理')
+  assert.match(await sheet.innerText(), /继承当前工作树/)
+  assert.doesNotMatch(await sheet.innerText(), /尚未关联|仍需项目和全局允许/)
+  await sheet.getByLabel('宿主委派方式').selectOption('auto')
+  const retiredWebControls = /Chat|High|思考等级|允许退回|同模式 Auto|自定义组合/
+  assert.doesNotMatch(await sheet.innerText(), retiredWebControls)
+  assert.match(await sheet.innerText(), /Task/)
+  await sheet.getByLabel('开发模型', { exact: true }).selectOption('carbon')
+  await fits(320, 640)
+  await shot('agent-web')
+  await click('预览配置', sheet)
+  await sheet.getByText('Agent · hermes · delegation').waitFor()
+  assert.match(await sheet.innerText(), /普通.*任务/)
+  assert.equal(config.current.upstream_agents[3].delegation, 'manual')
+  await click('应用配置', sheet)
+  await stable()
+  assert.equal(config.current.upstream_agents[3].delegation, 'auto')
+  assert.deepEqual(config.current.upstream_agents[3].web, { model: 'carbon' })
+  assert.deepEqual(config.current.upstream_agents[3].workspaces, [])
+  assert.equal(config.current.server.delegation, 'manual')
+  await link('设置')
+  await link('常用设置')
+  const audience = page.getByLabel('设置范围', { exact: true })
+  await audience.selectOption('@agent:hermes')
+  assert.match(await page.locator('main').innerText(), /合并配置后 · 自动/)
+  assert.doesNotMatch(await page.locator('main').innerText(), /尚未关联/)
+  await audience.selectOption('@session:' + '1'.repeat(64))
+  assert.doesNotMatch(await page.locator('main').innerText(), /只读|不在当前接入范围/)
+  const picker = page.getByLabel('开发模型', { exact: true })
+  assert.match(await picker.locator('option:checked').innerText(), /继承.*Carbon/)
+  await picker.selectOption('auto')
+  await applyDraft()
+  assert.equal(config.current.session_preferences['1'.repeat(64)].web.model, 'auto')
+  await fits(375)
+  await shot('host-session')
+  await fits(1440)
+  await audience.selectOption('@agent:hermes')
+  await picker.selectOption('')
+  await click('手动', page.getByRole('group', { name: '委派方式', exact: true }))
+  await applyDraft()
+  assert.equal(config.current.upstream_agents[3].delegation, 'manual')
+  assert.equal(config.current.upstream_agents[3].web?.model, undefined)
+  await audience.selectOption('')
+  await link('接入')
+  await click('OMP 管理')
+  assert.match(await sheet.innerText(), /自动委派仍需项目和全局允许/)
+  await page.keyboard.press('Escape')
+  console.log('PASS host-mode delegation, empty project list, dynamic session preferences and static policy contrast')
+  await click('检查连接')
+  await sheet.getByText('SQLite').waitFor()
+  await sheet.getByText(/已确认 HTTPS 入口可回到本机南向服务/).waitFor()
+  assert(returned && tunnel.online)
+  await page.keyboard.press('Escape')
+  await sheet.waitFor({ state: 'hidden' })
+  await page.getByText('已连接', { exact: true }).waitFor()
+  await drill('固定隧道')
+  await sheet.getByText('已确认在线').waitFor()
+  await page.keyboard.press('Escape')
+  console.log('PASS authenticated 7-slot bridge capacity, inactive built-in controls and credential-free loopback tunnel return')
+  await shot('connect')
+  for (const width of [320, 375, 750, 751, 1040, 1440]) await fits(width)
+  await click('初始化向导')
+  await click('下一步', sheet)
+  await click('复制关联地址', sheet)
+  await click('取消', sheet)
+  assert.equal(clipboard.length, 0)
+  await click('复制关联地址', sheet)
+  await fits(375)
+  await shot('copy-confirmation')
+  await click('确认复制', sheet)
+  await sheet.getByText('已复制到服务主机剪贴板').waitFor()
+  assert.equal(clipboard.length, 1)
+  assert(clipboard[0] === 'https://stable.example.test/mcp/' + config.current.server.mcp_secret)
+  assert(!await page.locator('body').innerText().then(text => text.includes(config.current.server.mcp_secret)))
+  await click('返回', sheet)
+  await fits(1440)
+  await click('选择 Agent', sheet)
+  const agentOptions = sheet.getByRole('checkbox')
+  assert.equal(await agentOptions.count(), 4)
+  for (const box of await agentOptions.all()) await box.uncheck()
+  assert(await sheet.getByRole('button', { name: '下一步' }).isDisabled())
+  await sheet.getByRole('checkbox').first().check()
+  await click('下一步', sheet)
+  await click('预览变更', sheet)
+  await sheet.getByText('Agent · claude · enabled').waitFor()
+  await click('放弃草稿', sheet)
+  await click('放弃修改', sheet)
+  await stable()
+  assert(!engine.primaryLinked)
+  await page.getByText(/尚未观察到原生领取/).waitFor()
+  // Exercise native claim state via an in-process test executor, not a hardcoded connectivity flag.
+  const sample = engine.north({ caller: 'local', agent: 'omp', trigger: 'manual', session_id: 'ui-session',
+    cwd: join(dir, 'workspace'), modes: ['readonly'] }, 'delegate_turn', {
+    delegation_id: 'ui-claim', prompt: 'Check receipt', mode: 'readonly',
+  })
+  let jobForHost
+  for (let i = 0; i < 100 && !jobForHost; i++) {
+    jobForHost = await Promise.race([host.poll(7), sample.then(() => { throw Error('Unexpected early receipt') })])
+    if (!jobForHost) await pause(10)
+  }
+  assert.equal(jobForHost?.delegation_id, 'ui-claim')
+  assert.equal(jobForHost.maxTabs, 7)
+  await host.arm(jobForHost, 'settings-page')
+  await host.confirm(jobForHost, 'settings-page', 'settings-chat')
+  const ticket = { turn_id: jobForHost.turn_id }
+  await engine.nativeSouth('claim_turn', ticket, AbortSignal.timeout(3000))
+  await engine.nativeSouth('submit_turn', { ...ticket, action: 'deliver', body: 'ok', operation_id: 'finish' }, AbortSignal.timeout(3000))
+  assert.equal((await sample).status, 'completed')
+  await click('刷新')
+  await page.getByText(/已观察到原生领取成功/).waitFor()
+  await drill('自定义应用')
+  await sheet.getByText('已观察到原生领取成功').waitFor()
+  await click('修改提及名', sheet)
+  const mention = sheet.getByRole('textbox')
+  assert.equal(await mention.inputValue(), '@gemux')
+  for (const invalid of ['@ Example', '@Two  Spaces', '@Trailing ', 'Bare']) {
+    await mention.fill(invalid)
+    assert.equal(await mention.evaluate(input => input.checkValidity()), false)
+  }
+  const valid = process.env.GEMUX_UI_TEST_MENTION || '@My Tools'
+  await mention.fill(valid)
+  await click('加入草稿', sheet)
+  await click('预览并应用')
+  await click('应用配置', sheet)
+  await stable()
+  assert.equal(config.current.server.app_mention, valid)
+  const hostPath = join(dir, '.claude.json')
+  const raw = '{"keep":"client-private-value"}\n'
+  await writeFile(hostPath, raw)
+  await click('Claude Code 管理')
+  await drill('客户端配置', sheet)
+  await click('预览安装', sheet)
+  await sheet.getByText('配套 Hook 文件').waitFor()
+  const diff = await sheet.locator('pre').innerText()
+  assert.match(diff, /\.claude\.json/)
+  assert.match(diff, /PreToolUse|--host-hook|--hook/)
+  assert(!diff.includes('client-private-value'))
+  assert.equal(await readFile(hostPath, 'utf8'), raw)
+  await click('确认安装', sheet)
+  await click('完成', sheet)
+  assert.equal(JSON.parse(await readFile(hostPath, 'utf8')).mcpServers.gemux.env.GEMUX_HOST, 'claude')
+  const hook = join(dir, '.claude', 'settings.json')
+  assert.match(await readFile(hook, 'utf8'), /PreToolUse/)
+  await click('Claude Code 管理')
+  await drill('客户端配置', sheet)
+  await sheet.getByText('恢复客户端备份').click()
+  await drill('claude 预览', sheet)
+  await click('确认恢复', sheet)
+  await click('完成', sheet)
+  assert.equal(await readFile(hostPath, 'utf8'), raw)
+  await assert.rejects(readFile(hook), { code: 'ENOENT' })
+  await click('批量接入')
+  const install = async (claude, pi) => {
+    await sheet.getByLabel('Claude Code 的 Agent').selectOption(claude)
+    await sheet.getByLabel('Pi 的 Agent').selectOption(pi)
+    await click('预览客户端变更', sheet)
+    await sheet.getByText('2 项客户端变更').waitFor()
+    await fits(375)
+    await shot(claude === 'claude' ? 'batch-install' : 'batch-remove')
+    await fits(1440)
+  }
+  await install('claude', 'pi')
+  assert.equal(await readFile(hostPath, 'utf8'), raw)
+  await click('确认应用', sheet)
+  await click('完成', sheet)
+  const extension = join(dir, '.pi/agent/extensions/gemux.js')
+  assert.match(await readFile(extension, 'utf8'), /installPiHost/)
+  assert.equal(JSON.parse(await readFile(hostPath, 'utf8')).mcpServers.gemux.env.GEMUX_HOST, 'claude')
+  await click('批量接入')
+  await install('@remove', '@remove')
+  await click('确认应用', sheet)
+  await click('完成', sheet)
+  assert.equal(await readFile(hostPath, 'utf8'), raw)
+  await assert.rejects(readFile(extension), { code: 'ENOENT' })
+  await assert.rejects(readFile(hook), { code: 'ENOENT' })
+  console.log('PASS wizard, loopback confirmation with fake clipboard, native claim status, batch install and exact restore')
+  const omp = join(dir, '.omp/agent/extensions/gemux.ts')
+  const hermes = join(dir, '.hermes/plugins/gemux/__init__.py')
+  const manifest = join(dirname(hermes), 'plugin.yaml')
+  const hermesConfig = join(dir, '.hermes/config.yaml')
+  await mkdir(dirname(hermesConfig), { recursive: true })
+  const initial = 'plugins:\n  enabled: [other]\n'
+  await writeFile(hermesConfig, initial, { mode: 0o600 })
+  for (const title of ['Pi', 'OMP', 'Hermes']) {
+    await click(title + ' 管理')
+    await sheet.getByText(title.toLowerCase(), { exact: true }).waitFor()
+    await page.keyboard.press('Escape')
+  }
+  const managedHosts = async remove => {
+    await click('批量接入')
+    for (const title of ['OMP', 'Hermes', 'Pi', 'Claude Code']) {
+      const input = sheet.getByLabel(title + ' 的 Agent', { exact: true })
+      const key = title === 'Claude Code' ? 'claude' : title.toLowerCase()
+      const change = key === 'omp' || key === 'hermes'
+      const choice = change && remove ? '@remove' : key
+      await input.waitFor({ state: 'visible' })
+      assert.deepEqual(await input.locator('option').evaluateAll(items => items.map(item => item.value)), ['', choice])
+      if (change) await input.selectOption(choice)
+    }
+    if (remove) await sheet.getByText('已安装，配置已启用', { exact: true }).waitFor()
+    await click('预览客户端变更', sheet)
+    await sheet.getByText('2 项客户端变更').waitFor()
+    await sheet.getByText('omp · omp').waitFor()
+    await sheet.getByText('hermes · hermes').waitFor()
+    if (!remove) {
+      for (const file of [omp, hermes, manifest]) await assert.rejects(readFile(file), { code: 'ENOENT' })
+      await shot('hosts-omp-hermes-preview')
+    }
+    await click('确认应用', sheet)
+    if (!remove) await sheet.getByText(/已安装，配置未启用/).waitFor()
+    await click('完成', sheet)
+    assert.equal(await readFile(hostPath, 'utf8'), raw)
+    await assert.rejects(readFile(extension), { code: 'ENOENT' })
+  }
+  await managedHosts(false)
+  await hostState('OMP', /客户端已安装/)
+  await hostState('Hermes', /插件未启用/)
+  await hostState('Pi', /客户端未安装/)
+  assert((await readFile(omp, 'utf8')).includes(join(pkg, 'examples/omp/gemux.js')))
+  assert((await readFile(hermes, 'utf8')).includes(join(pkg, 'examples/hermes/__init__.py')))
+  assert.equal(await readFile(manifest, 'utf8'), await readFile(join(pkg, 'examples/hermes/plugin.yaml'), 'utf8'))
+  assert.equal(await readFile(hermesConfig, 'utf8'), initial)
+  const enabled = initial.replace('other', 'other, gemux')
+  await writeFile(hermesConfig, enabled)
+  await click('刷新')
+  await hostState('Hermes', /插件已启用/)
+  await shot('hosts-omp-hermes-active')
+  await managedHosts(true)
+  await hostState('OMP', /客户端未安装/)
+  await hostState('Hermes', /客户端未安装/)
+  assert.equal(await readFile(hermesConfig, 'utf8'), enabled)
+  for (const file of [omp, hermes, manifest]) await assert.rejects(readFile(file), { code: 'ENOENT' })
+  console.log('PASS OMP/Hermes only, temporary loader preview, apply, activation status and removal without changing Pi')
+  await link('设置')
+  for (const group of ['模型与执行', '项目范围', '高级设置', '浏览器与资源', '验收与审计', '常用设置']) {
+    await link(group)
+    if (group === '验收与审计') await click('切换深色')
+    for (const width of [320, 374, 375, 750, 751, 989, 990, 1040, 1440]) {
+      await fits(width)
+      if (width === 375) await shot('settings-375-' + group)
+    }
+    await shot('settings-' + group)
+    if (group === '验收与审计') await click('切换浅色')
+  }
+  const scope = page.getByLabel('设置范围', { exact: true })
+  await link('模型与执行')
+  assert.equal(await picker.inputValue(), 'neon')
+  assert.deepEqual(await picker.locator('option').allTextContents(), ['Neon', 'Auto', 'Carbon', 'Hydrogen'])
+  assert.match(await page.locator('main').innerText(), /Task/)
+  assert.doesNotMatch(await page.locator('main').innerText(), retiredWebControls)
+  await picker.selectOption('hydrogen')
+  await link('常用设置')
+  const preset = async (id, choice) => {
+    await scope.selectOption(id)
+    assert.match(await page.locator('main').innerText(), /Task/)
+    assert.doesNotMatch(await page.locator('main').innerText(), retiredWebControls)
+    await picker.selectOption(choice)
+    await fits(375)
+    await shot('model')
+    await fits(812, 375)
+    await fits(1440)
+  }
+  await preset('ui.test', 'auto')
+  await preset('@agent:pi', 'carbon')
+  const session = '6'.repeat(64)
+  await preset('@session:' + session, 'neon')
+  await click('预览并应用')
+  assert.doesNotMatch(await sheet.innerText(), /thinking|allow_chat_fallback|web(\.| · )mode\b/)
+  await click('应用配置', sheet)
+  await stable()
+  assert.deepEqual(config.current.egolite.web, { model: 'hydrogen' })
+  assert.deepEqual(config.current.workspaces['ui.test'].web, { model: 'auto' })
+  assert.deepEqual(config.current.upstream_agents[0].web, { model: 'carbon' })
+  assert.deepEqual(config.current.session_preferences[session].web, { model: 'neon' })
+  await click('恢复继承')
+  assert.match(await picker.locator('option:checked').innerText(), /继承.*Carbon/)
+  await click('预览并应用')
+  await click('应用配置', sheet)
+  await stable()
+  assert.equal(config.current.session_preferences[session]?.web?.model, undefined)
+  await scope.selectOption('')
+  await picker.selectOption('neon')
+  await applyDraft()
+  console.log('PASS Task-only settings and model inheritance across global, project, agent and session scopes')
+  await link('浏览器与资源')
+  await page.getByLabel('标签上限').selectOption('2')
+  await click('预览并应用')
+  await click('应用配置', sheet)
+  await stable()
+  assert.equal(config.configured.egolite.max_tabs, 2)
+  assert.equal(config.current.egolite.max_tabs, undefined)
+  await click('预览配置')
+  await sheet.getByText('egolite.max_tabs').waitFor()
+  await page.keyboard.press('Escape')
+  await link('高级设置')
+  await drill('恢复备份')
+  await sheet.getByRole('button', { name: /配置备份/ }).first().click()
+  await click('确认恢复', sheet)
+  await stable()
+  assert.equal(config.configured.egolite.max_tabs, undefined)
+  assert.equal(config.pendingRestart, false)
+  await link('验收与审计')
+  await scope.selectOption('')
+  await click('减少一次')
+  await click('预览并应用')
+  await sheet.getByText('server.max_self_heal_retries').waitFor()
+  const newer = await readFile(path, 'utf8') + '\n# newer revision\n'
+  await writeFile(path, newer)
+  assert.equal(await config.reload(), true)
+  await click('应用配置', sheet)
+  await sheet.getByText(/CONFIG_CONFLICT/).waitFor()
+  assert.equal(await readFile(path, 'utf8'), newer)
+  await page.keyboard.press('Escape')
+  await click('预览并应用')
+  assert.equal(await sheet.getByRole('button', { name: '应用配置' }).count(), 0)
+  await click('放弃草稿', sheet)
+  await click('放弃修改', sheet)
+  await stable()
+  await drill('固定验收')
+  const checks = sheet.getByRole('checkbox')
+  await checks.last().check()
+  assert(await checks.first().isChecked())
+  await checks.first().uncheck()
+  await click('加入草稿', sheet)
+  await sheet.getByText(/请保留已选预设所需的依赖项/).waitFor()
+  await checks.first().check()
+  await click('加入草稿', sheet)
+  await applyDraft()
+  assert.deepEqual(config.current.workspaces['ui.test'].gatekeeper.verify_presets, ['lint', 'suite'])
+  await link('项目范围')
+  const prior = await readFile(path, 'utf8')
+  for (const candidate of ['managed', 'excluded', 'new-entry']) await mkdir(join(dir, 'projects', candidate))
+  await click('重新扫描')
+  await stable()
+  assert.equal(await readFile(path, 'utf8'), prior)
+  assert.equal(await page.getByText(/\/excluded$/).count(), 0)
+  const template = Object.keys(config.current.workspaces).find(key => key.startsWith('auto-'))
+  assert(template)
+  await drill(template)
+  await page.getByText('自动发现 · 只读').waitFor()
+  await link('验收与审计')
+  assert(await page.getByRole('button', { name: '强制', exact: true }).isDisabled())
+  assert.equal(await page.getByRole('button', { name: '强制', exact: true }).getAttribute('aria-pressed'), 'true')
+  assert.equal(await page.locator('.stepper b').innerText(), '0')
+  await link('项目范围')
+  await click('只读登记')
+  await click('加入草稿', sheet)
+  await applyDraft()
+  assert.deepEqual(config.current.workspaces['new-entry'].modes, ['readonly'])
+  assert(!config.current.upstream_agents.some(agent => agent.workspaces.includes('new-entry')))
+  console.log('PASS preset dependencies, rescan, template restrictions, read-only registration')
+  await link('概览')
+  await page.context().setOffline(true)
+  await click('刷新')
+  await page.getByText(/服务暂时不可达/).waitFor()
+  assert(await page.locator('.brand img').evaluate(img => img.naturalWidth > 0))
+  await shot('offline')
+  await page.context().setOffline(false)
+  // A periodic refresh can already have recovered before the manual retry.
+  await page.getByRole('button', { name: '重试', exact: true }).evaluateAll(buttons => buttons[0]?.click())
+  await page.getByText(/服务暂时不可达/).waitFor({ state: 'hidden' })
+  const job = store.delegation('ui-5')
+  const data = { ...job.data, owner: 'upstream', next_action: 'reconcile',
+    request: { prompt: '检查 <img src="invalid"> ' + '导航'.repeat(64) },
+    handoff: { reason: 'CHECK_CONFLICT', conflicts: ['path/' + 'a'.repeat(190)], applied: ['2'], completed: ['0'] },
+    progress: { ...job.data.progress, verification: { accepted: false, round: 1, remaining: 3,
+      cleanup_confirmed: false, checks: [{ preset: 'suite', status: 'failed', errors: [{ category: 'check', code: 'FAILED' }] }] } },
+  }
+  store.updateDelegation(job.delegation_id, job.version, { status: 'recovering', data })
+  const waiting = store.delegation('ui-4')
+  store.updateDelegation(waiting.delegation_id, waiting.version, {
+    status: 'waiting', data: { ...waiting.data, next_action: 'needs_human', owner: 'upstream' },
+  })
+  await click('刷新')
+  await page.getByText(/需人工处理/).waitFor()
+  await fits(375)
+  await shot('attention')
+  await fits(1440)
+  await page.locator('[data-task="ui-5"]').click()
+  await page.locator('.detail-title').getByText('待核实').waitFor()
+  await page.getByText('验收与交付记录').click()
+  await page.getByText('冲突与待核文件').waitFor()
+  await page.getByText('FAILED', { exact: true }).waitFor()
+  assert(!await page.locator('img[src="invalid"]').count())
+  assert(!/private detail|private-id|client-private-value/.test(await page.locator('body').innerText()))
+  await fits(320)
+  await fits(1040)
+  await shot('conflict')
+  await click('关闭详情')
+  await link('设置')
+  await link('验收与审计')
+  await scope.selectOption('')
+  await click('减少一次')
+  await page.evaluate(async () => {
+    const { csrf } = await (await fetch('/console-api/session')).json()
+    const result = await fetch('/console-api/logout', { method: 'POST', headers: {
+      'Content-Type': 'application/json', 'X-Gemux-CSRF': csrf,
+    }, body: '{}' })
+    if (!result.ok) throw Error('Session invalidation failed')
+  })
+  await click('刷新')
+  await page.getByRole('button', { name: '登录控制台' }).waitFor()
+  assert.equal(await page.getByText('预览并应用').count(), 0)
+  assert.equal(await page.getByText('ui.test').count(), 0)
+  await login()
+  console.log('PASS stale revision, offline recovery, long content, conflict evidence, expired session')
+  await link('设置')
+  await link('常用设置')
+  await scope.selectOption('')
+  await fits(1440, 1040)
+  assert(await page.getByRole('switch', { name: '登录后自动启动' }).isDisabled())
+  const dark = 'rgb(17, 18, 22)'
+  const light = 'rgb(245, 246, 250)'
+  const checkTheme = async (value, color) => {
+    await page.waitForFunction(color => getComputedStyle(document.body).backgroundColor === color, color)
+    assert.equal(await page.locator('html').getAttribute('data-theme'), color === dark ? 'dark' : 'light')
+    assert.equal(await page.getByRole('button', { name: value, exact: true }).getAttribute('aria-pressed'), 'true')
+  }
+  const reloadPreferences = async () => {
+    await page.reload()
+    await page.getByRole('switch', { name: '重要通知' }).waitFor()
+  }
+  const savedTheme = async (label, mode, color) => {
+    await click(label)
+    await applyDraft()
+    assert.equal(config.current.server.appearance, mode)
+    await reloadPreferences()
+    await checkTheme(label, color)
+  }
+  await click('深色')
+  await checkTheme('深色', dark)
+  assert.equal(config.current.server.appearance, 'system')
+  await click('预览并应用')
+  await click('放弃草稿', sheet)
+  await click('放弃修改', sheet)
+  await stable()
+  await checkTheme('跟随系统', light)
+  await savedTheme('深色', 'dark', dark)
+  await shot('appearance-dark')
+  await click('切换浅色')
+  await checkTheme('深色', light)
+  assert.equal(new URL(page.url()).searchParams.get('theme'), 'light')
+  assert.equal(config.current.server.appearance, 'dark')
+  await savedTheme('浅色', 'light', light)
+  assert.equal(new URL(page.url()).searchParams.has('theme'), false)
+  await shot('appearance-light')
+  await savedTheme('跟随系统', 'system', light)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await checkTheme('跟随系统', dark)
+  await page.emulateMedia({ colorScheme: 'light' })
+  await checkTheme('跟随系统', light)
+  console.log('PASS real theme CSS, preview/discard, persistent dark/light, quick override and system changes')
+  // Real Chrome observes the app's visible page notifications. Only the input
+  // task events are seeded in the temporary ledger. No OS notification is sent.
+  const notices = page.getByRole('switch', { name: '重要通知' })
+  const setNotices = async enabled => {
+    assert.equal(await notices.getAttribute('aria-checked'), String(!enabled))
+    await notices.click()
+    await applyDraft()
+    assert.equal(config.current.server.notify, enabled)
+    assert.equal(await notices.getAttribute('aria-checked'), String(enabled))
+  }
+  await setNotices(false)
+  await reloadPreferences()
+  assert.equal(await notices.getAttribute('aria-checked'), 'false')
+  const message = '有委派需要核实，请回到原 Agent 会话处理。'
+  await page.evaluate(text => {
+    const toast = document.querySelector('#toast')
+    window.reminders = 0
+    new MutationObserver(() => {
+      if (toast.textContent === text && toast.getClientRects().length) window.reminders++
+    }).observe(toast, { childList: true })
+  }, message)
+  const refreshAlert = async (expectedCount, nextAction) => {
+    const prior = store.delegation('ui-3')
+    if (nextAction) store.updateDelegation('ui-3', prior.version, {
+      status: 'waiting', data: { ...prior.data, next_action: nextAction },
+    })
+    const footer = await page.locator('footer').elementHandle()
+    const response = page.waitForResponse(r => r.url() === origin + '/console-api/overview' && r.status() === 200)
+    await click('刷新')
+    const payload = await (await response).json()
+    assert.equal(payload.tasks.find(t => t.id === 'ui-3').next_action, nextAction || prior.data.next_action)
+    await page.waitForFunction(previous => !previous.isConnected, footer)
+    await footer.dispose()
+    assert.equal(await page.evaluate(() => window.reminders), expectedCount)
+  }
+  await refreshAlert(0, 'needs_human')
+  assert.equal(await page.getByText(message, { exact: true }).isVisible(), false)
+  await shot('notification-off')
+  await setNotices(true)
+  await refreshAlert(0)
+  await refreshAlert(1, 'needs_input')
+  await page.getByText(message, { exact: true }).waitFor()
+  await shot('notification-on')
+  await refreshAlert(1)
+  await refreshAlert(2, 'reconcile')
+  await link('概览')
+  await refreshAlert(2, 'needs_human')
+  await link('设置')
+  await refreshAlert(2)
+  await reloadPreferences()
+  assert.equal(await notices.getAttribute('aria-checked'), 'true')
+  console.log('PASS page notifications, disabled/enabled after save, new action, same-action dedup and overview suppression')
+  // Existing sessions remain visible after removing all static links. Only
+  // host-mode entries from the active adapters can inherit a dynamic scope.
+  await writeFile(path, [
+    'server:', '  mcp_secret: ${SOUTH}', '  admin_token: ${ADMIN}', 'upstream_agents:',
+    '  - {id: omp, type: native, adapter: pi, token: "${OMP}", policy_source: host, workspaces: []}',
+    '  - {id: hermes, type: native, adapter: stdio, token: "${HERMES}", policy_source: host, workspaces: []}',
+    'workspaces: {}', 'bridge: {port: 8792, public_origin: https://stable.example.test}', '',
+  ].join('\n'))
+  assert(await config.reload())
+  await reloadPreferences()
+  await link('项目范围')
+  assert.match(await page.locator('main').innerText(), /无需逐个登记/)
+  await link('常用设置')
+  await audience.selectOption('@agent:omp')
+  assert.match(await page.locator('main').innerText(), /继承当前工作树权限/)
+  await link('验收与审计')
+  assert.match(await page.locator('main').innerText(), /检查变更完整性/)
+  await link('接入')
+  await click('初始化向导')
+  await click('下一步', sheet)
+  await click('选择 Agent', sheet)
+  await click('下一步', sheet)
+  assert.equal(await sheet.getByText('继承当前工作树权限').count(), 2)
+  assert(!await sheet.getByRole('textbox').count())
+  await click('预览变更', sheet)
+  await sheet.getByText('SQLite').waitFor()
+  assert.deepEqual(config.current.discovery.trusted_roots, [])
+  assert.deepEqual(config.current.workspaces, {})
+  await page.keyboard.press('Escape')
+  console.log('PASS host-only setup without project registration or discovery roots')
+  await click('退出')
+  await click('退出', sheet)
+  await stable()
+  await page.getByRole('button', { name: '登录控制台' }).waitFor()
+  assert(!await page.getByText('ui.test').count())
+  console.log('PASS six settings groups, model inheritance, restart feedback, YAML rollback, logout')
+  assert.deepEqual(failures, [])
+  console.log('PASS console session, config preview, YAML, backup, limits, discard, diagnostics')
+} finally {
+  await browser?.close()
+  tunnel?.close()
+  await server?.close()
+  await consoleWeb?.close()
+  await engine?.close()
+  await bridge?.close()
+  store?.close()
+  config?.close()
+  await rm(dir, { recursive: true, force: true })
+}

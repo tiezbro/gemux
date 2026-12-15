@@ -18,6 +18,7 @@ export interface Check {
   preset: string;
   status: 'passed' | 'failed' | 'skipped';
   execution?: ExecResult;
+  integrity?: { files: number; addedLines: number };
   tests?: { passed: number; failed: number; skipped: number; warnings: number };
   errors: VerificationError[];
 }

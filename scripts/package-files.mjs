@@ -1,16 +1,27 @@
 import assert from 'node:assert/strict'
 
+export const webFiles = {
+  ...Object.fromEntries([
+    'index.html', 'console.css', 'app.js', 'ui.js', 'settings.js', 'overview.js', 'connections.js',
+  ].map(name => [name, 'src/control-ui/' + name])),
+  'gemux.png': 'assets/readme/gemux.png',
+}
+
 export const publicFiles = [
   'LICENSE', 'NOTICE', 'SECURITY.md', 'CHANGELOG.md', 'README.md', 'README.zh-CN.md', 'gemux.example.yaml',
-  'examples/pi/gemux.js', 'examples/pi/README.md',
-  ...['checks', 'connections', 'gemux', 'handoff', 'overview', 'preferences', 'timeline']
+  'scripts/user-service.mjs', 'scripts/ego-host.mjs', 'scripts/ego-worker.mjs',
+  'examples/operations.md', 'examples/stdio/README.md', 'examples/pi/gemux.js', 'examples/pi/README.md',
+  'examples/omp/gemux.js', 'examples/hermes/plugin.yaml', 'examples/hermes/__init__.py',
+  'examples/hermes/north.mjs', 'examples/hermes/README.md', 'examples/omp/README.md',
+  ...['checks', 'connections', 'gemux', 'handoff', 'model', 'overview', 'preferences', 'timeline']
     .map(name => 'assets/readme/' + name + '.png'),
   ...['architecture', 'connections', 'delegation', 'session']
     .flatMap(name => ['.svg', '.zh-CN.svg'].map(ext => 'assets/readme/' + name + ext)),
 ]
 
 export function checkFiles(files) {
-  const expected = new Set(['package.json', 'dist/cli.js', 'dist/index.js', 'dist/types/index.d.ts', ...publicFiles])
+  const expected = new Set(['package.json', 'dist/cli.js', 'dist/index.js', 'dist/types/index.d.ts',
+    ...Object.keys(webFiles).map(file => 'dist/web/' + file), ...publicFiles])
   for (const name of files) {
     if (expected.delete(name)) continue
     assert(/^dist\/(chunk|cli|turn|self-test)-[A-Z0-9]{8}\.js$/.test(name) ||

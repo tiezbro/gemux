@@ -19,5 +19,6 @@ export function checkNorth(req: IncomingMessage, { server }: Config) {
   const origin = req.headers.origin
   if (origin !== undefined && !server.allowed_origins.includes(origin)) return 403
   if ((req.method === 'GET' || req.method === 'POST') && /^\/api\/[a-z]+(?:\/[A-Za-z0-9_.-]+)?$/.test(req.url ?? '')) return
+  if (req.url === '/upstream/lifecycle' && req.method === 'POST') return
   if (req.url !== '/upstream/mcp' || !['GET', 'POST', 'DELETE'].includes(req.method ?? '')) return 404
 }

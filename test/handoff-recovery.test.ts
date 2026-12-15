@@ -1,8 +1,43 @@
 import { expect, it } from 'vitest'
 import { caller, change, fixture, parent, sibling } from './helpers/delegation.js'
+import { northInputs } from '../src/mcp/contracts.js'
 
 const id = change.delegation_id
 const handback = { action: 'finish_handoff', operation_id: 'finish', delegation_id: id, body: 'Updated.' } as const
+
+it('lets only the original caller close a still-conflicted handoff without overwriting or delivering', async t => {
+  const { engine, delegate, next, south, takeover, edit, disconnect, store, write, read } = await fixture(t)
+  const refuse = northInputs.delegate_turn.parse({ action: 'reject_conflict', delegation_id: id })
+  const started = delegate(change)
+  const wake = await next('developer')
+  await south(wake, 'claim_turn', {})
+  await expect(delegate(refuse)).rejects.toMatchObject({ code: 'INVALID_PHASE' })
+  await south(wake, 'safe_patch', {
+    operation_id: 'first', step_id: 'default', plan_version: 1, edits: [await edit(wake, 'initial', 'done')],
+  })
+  const original = await read('value.txt')
+  const peer = 'value=peer\nunits=items\n'
+  await write('value.txt', peer)
+  disconnect(wake)
+  expect(await started).toMatchObject({ status: 'waiting', handoff: { conflicts: ['value.txt'] } })
+  await takeover(id, 'claim_turn', {})
+  await expect(takeover(id, 'submit_turn', { action: 'verify', operation_id: 'conflict-check' }))
+    .rejects.toMatchObject({ code: 'HANDOFF_CONFLICT' })
+  for (const other of [parent, sibling, { ...caller, branch_id: 'other' }]) {
+    await expect(engine.north(other, 'delegate_turn', refuse)).rejects.toMatchObject({ code: 'FORBIDDEN' })
+  }
+  await write('value.txt', original)
+  await expect(delegate(refuse)).rejects.toMatchObject({ code: 'INVALID_PHASE' })
+  expect(store.delegation(id)?.writer).toBe(true)
+  await write('value.txt', peer)
+  const result = await delegate(refuse)
+  expect(result).toMatchObject({ status: 'cancelled', error: { code: 'HANDOFF_CONFLICT' }, next_action: 'none' })
+  expect(result).not.toHaveProperty('delivery.body')
+  expect(await delegate(refuse)).toEqual(result)
+  expect(await read('value.txt')).toBe(peer)
+  expect(store.delegation(id)?.writer).toBe(false)
+  expect(store.events(id).filter(e => e.kind === 'finished')).toHaveLength(1)
+})
 
 it('transfers an unwritten plan only to its caller and requires evidence for the handback', async t => {
   const { delegate, next, south, takeover, edit, read, checks, stopped, engine, calls, store } = await fixture(t)

@@ -107,6 +107,7 @@ function digest(text: string) {
 }
 
 const pageState = z.strictObject({
+  mode: z.enum(['task', 'chat']).optional(),
   archived: z.boolean(),
   pending: z.boolean().optional(),
   chatId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)
@@ -294,6 +295,81 @@ export class Store<D = Data, T = Data> {
 
   delegations() {
     return this.db.prepare('SELECT * FROM delegations ORDER BY rowid').all().map(delegationRecord<D>);
+  }
+
+  delegationCounts(since: number) {
+    const row = this.one(`SELECT
+      count(*) FILTER (WHERE status = 'active') AS active,
+      count(*) FILTER (WHERE status = 'queued') AS queued,
+      count(*) FILTER (WHERE status IN ('waiting','recovering')) AS waiting,
+      count(*) FILTER (WHERE status = 'completed') AS completed,
+      count(*) FILTER (WHERE status = 'completed' AND updated_at >= ? AND NOT EXISTS (
+        SELECT 1 FROM audit_logs a WHERE a.delegation_id = d.delegation_id AND a.created_at < ?
+          AND a.phase = 'event' AND a.kind IN ('finished','delivery')
+      )) AS today
+      FROM delegations d`, since, since)!;
+    return {
+      active: Number(row.active), queued: Number(row.queued), waiting: Number(row.waiting),
+      completed: Number(row.completed), today: Number(row.today),
+    };
+  }
+
+  recentDelegations(id?: string) {
+    // Audit events, not the last row update, delimit the actual stage.
+    // Historical jobs may have neither event.
+    const fields = `SELECT d.*, (
+      SELECT t.status FROM turns t WHERE t.delegation_id = d.delegation_id ORDER BY t.rowid DESC LIMIT 1
+    ) AS stage, (
+      SELECT min(a.created_at) FROM audit_logs a WHERE a.delegation_id = d.delegation_id
+        AND a.phase = 'event' AND a.kind = 'stage_started'
+    ) AS started_at, (
+      SELECT min(a.created_at) FROM audit_logs a WHERE a.delegation_id = d.delegation_id
+        AND a.phase = 'event' AND a.kind IN ('finished','delivery','cancelled')
+    ) AS finished_at, (
+      SELECT w.delegation_id FROM delegations w WHERE w.tree_id = d.tree_id AND w.writer = 1
+        AND d.status = 'queued' AND d.writer = 0
+    ) AS tree_writer FROM delegations d`;
+    const rows = id === undefined
+      ? this.db.prepare(fields + ' ORDER BY d.updated_at DESC, d.rowid DESC LIMIT 200').all()
+      : this.db.prepare(fields + ' WHERE d.delegation_id = ?').all(id);
+    return rows.map(row => ({
+      ...delegationRecord<D>(row), created_at: Number(row.created_at), updated_at: Number(row.updated_at),
+      stage: row.stage === null ? undefined : String(row.stage),
+      started_at: row.started_at === null ? undefined : Number(row.started_at),
+      finished_at: row.finished_at === null ? undefined : Number(row.finished_at),
+      tree_writer: row.tree_writer === null ? undefined : String(row.tree_writer),
+    }));
+  }
+
+  /** Never return a host session name, chat identifier or task payload to settings. */
+  recentSessions() {
+    return this.db.prepare(`WITH recent AS (
+      SELECT s.binding_id, s.identity, max(d.updated_at) AS updated_at, d.rowid AS delegation_row
+      FROM sessions s JOIN delegations d ON d.binding_id = s.binding_id
+      WHERE s.active = 1 GROUP BY s.binding_id ORDER BY updated_at DESC LIMIT 200
+    ) SELECT r.identity, r.updated_at, json_extract(d.data, '$.agent') AS agent,
+      json_extract(d.data, '$.workspace') AS workspace, (
+        SELECT json_extract(p.data, '$.archived') FROM audit_logs p
+        WHERE p.phase = 'event' AND p.delegation_id IS NULL AND p.operation_id = 'page:' || r.binding_id
+          AND p.kind = 'page_state' AND p.binding_id = r.binding_id ORDER BY p.event_id DESC LIMIT 1
+      ) AS archived
+      FROM recent r JOIN delegations d ON d.rowid = r.delegation_row
+      WHERE json_extract(d.data, '$.scope') IS NULL
+        AND json_extract(d.data, '$.session') NOT LIKE 'isolated-%'
+        AND json_extract(d.data, '$.identity') = r.identity ORDER BY r.updated_at DESC`).all()
+      .filter(row => typeof row.agent === 'string' && typeof row.workspace === 'string' &&
+        /^[a-f0-9]{64}$/.test(String(row.identity)))
+      .map(row => ({
+        id: String(row.identity), agent: String(row.agent), workspace: String(row.workspace),
+        updated_at: Number(row.updated_at), archived: row.archived === null ? undefined : Boolean(row.archived),
+      }));
+  }
+
+  activity(id: string) {
+    return this.db.prepare(`SELECT kind, phase, created_at FROM audit_logs
+      WHERE delegation_id = ? ORDER BY event_id DESC LIMIT 100`).all(id).reverse().map(row => ({
+      time: Number(row.created_at), kind: String(row.kind), phase: String(row.phase),
+    }));
   }
 
   createDelegation(input: Original<D>) {

@@ -610,3 +610,16 @@ it('does not release a writer when its dispatcher cannot confirm a stop', async 
   })
   await expect(engine.status(actor, change.delegation_id)).resolves.toMatchObject({ status: 'recovering' })
 })
+
+it('releases the writer after timeout only when local revocation and stop are confirmed',async t=>{
+  const dispatcher = { ...collector(), stop:vi.fn() }
+  const {engine}=await fixture(t,dispatcher,2)
+  const result=engine.north(actor,'delegate_turn',{delegation_id:'deadline-writer',prompt:'write',mode:'patch',deadline:Date.now()+350})
+  const wake=await dispatcher.receive(0)
+  const next=engine.north(actor,'delegate_turn',{delegation_id:'next',prompt:'next',mode:'patch'})
+  await expect(result).resolves.toMatchObject({status:'failed',error:{code:'TIMEOUT'}})
+  await expect(engine.south(wake.executor,'claim_turn',{turn_id:wake.turn_id})).rejects.toMatchObject({code:'FORBIDDEN'})
+  expect((await dispatcher.receive(1)).delegation_id).toBe('next')
+  await engine.cancel(actor,'next')
+  await expect(next).resolves.toMatchObject({status:'cancelled'})
+})

@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { isBuiltin } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { checkFiles } from './package-files.mjs'
+import { checkFiles, webFiles } from './package-files.mjs'
 
 const project = JSON.parse(readFileSync('package.json', 'utf8'))
 const tarball = resolve('release', 'gemux-' + project.version + '.tgz')
@@ -33,13 +33,28 @@ try {
     cwd: prefix, env, encoding: 'utf8', timeout: 120_000, stdio: ['ignore', 'pipe', 'inherit'],
   })
   run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--no-save', tarball])
+  const installed = join(prefix, 'node_modules', '@tiezbro', 'gemux')
+  for (const [name, source] of Object.entries(webFiles)) {
+    const served = join(installed, 'dist', 'web', name)
+    assert(readFileSync(served).equals(readFileSync(source)), 'Unexpected web asset: ' + name)
+    if (name.endsWith('.js')) run(process.execPath, ['--check', served])
+  }
+  for (const file of ['ego-host.mjs', 'ego-worker.mjs', 'user-service.mjs']) {
+    run(process.execPath, ['--check', join(installed, 'scripts', file)])
+  }
+  for (const file of ['omp/gemux.js', 'hermes/__init__.py', 'hermes/plugin.yaml', 'hermes/north.mjs']) {
+    const shipped = join(installed, 'examples', file)
+    assert(readFileSync(shipped).equals(readFileSync(join('examples', file))), 'Unexpected adapter: ' + file)
+    if (file.endsWith('.mjs')) run(process.execPath, ['--check', shipped])
+  }
   const gemux = join(prefix, 'node_modules', '.bin', 'gemux')
   assert.equal(run(gemux, ['--version']).trim(), project.version)
   assert.match(run(gemux, ['--help']), /--self-test/)
   const flags = isBuiltin('node:sqlite') ? [] : ['--experimental-sqlite']
   run(process.execPath, [...flags, '--input-type=module', '-e',
     "import assert from 'node:assert/strict';import { startDaemon, registerPi } from '@tiezbro/gemux';import pi from '@tiezbro/gemux/pi';" +
-    "for (const entry of [startDaemon, registerPi, pi]) assert.equal(typeof entry, 'function')"])
+    "import omp, { registerOmp } from '@tiezbro/gemux/omp';" +
+    "for (const entry of [startDaemon, registerPi, pi, omp, registerOmp]) assert.equal(typeof entry, 'function')"])
   const result = run(gemux, ['--self-test'])
   assert.match(result, /Read-only delegation passed over both MCP endpoints. SQLite WAL integrity verified./)
   console.log(result.trim())

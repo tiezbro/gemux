@@ -15,9 +15,13 @@ export interface PageDriver {
    * Only include a blocked chatId if the sender's receipt was verified. */
   inspect(pageId: string): Promise<PageInspection>
   close(pageId: string): Promise<void>
+  /** A confirmed developer wake, excluding repair and review stages. */
+  dispatched?(delegationId: string): void
 }
 
 export interface PageState {
+  /** Legacy page records stay readable for history and safe archival only. */
+  mode?: 'task' | 'chat'
   archived: boolean
   chatId?: string
   pending?: boolean
@@ -48,7 +52,7 @@ interface PageOptions {
 
 // Admission estimates only, not measured page sizes or account quotas. Never
 // pre-open pages to fill these slots or interrupt a lease when pressure rises.
-function hostLimits() {
+export function hostLimits() {
   const tabs = Math.max(1, Math.floor(freemem() / (256 * 1024 * 1024)))
   const concurrency = Math.max(1, availableParallelism() - Math.ceil(loadavg()[0]))
   return { tabs, concurrency }
@@ -75,6 +79,9 @@ export class BrowserPages {
     private readonly store: PageStore,
     private readonly options: PageOptions = {},
   ) {}
+
+  get tabCount() { return [...this.slots.values()].filter(s => s.pageId).length }
+  get activeSlots() { return [...this.slots.values()].filter(s => s.busy).length }
 
   private limits() {
     const sample = (this.options.limits ?? hostLimits)()
@@ -112,17 +119,19 @@ export class BrowserPages {
     for (const slot of this.slots.values()) await this.retire(slot)
   }
 
-  async acquire({ binding_id: id, role }: Pick<Wake, 'binding_id' | 'role'>): Promise<PageLease> {
+  async acquire(wake: Pick<Wake, 'binding_id' | 'role'> & Partial<Pick<Wake, 'delegation_id'>>): Promise<PageLease> {
+    const { binding_id: id, role } = wake
     if (this.closed) throw problem('PAGE_CLOSED')
     const state = this.store.load(id)
     if (state?.archived) throw problem('PAGE_ARCHIVED')
     if (state?.pending) throw problem('PAGE_PENDING')
+    if (state?.mode === 'chat') throw problem('MODEL_UNAVAILABLE')
     const audit = role === 'reviewer'
     const key = (audit ? 'review:' : 'work:') + id
     const slot: Slot = this.slots.get(key) ?? { key, id, audit, busy: false }
     if (slot.closing) {
       await slot.closing
-      return this.acquire({ binding_id: id, role })
+      return this.acquire(wake)
     }
     if (slot.busy || (audit && slot.pageId)) throw problem('PAGE_BUSY')
     if ([...this.slots.values()].filter(page => page.busy).length >= this.capacity) throw problem('PAGE_CAPACITY')
@@ -149,7 +158,7 @@ export class BrowserPages {
       if (page.status !== 'ready') throw problem('PAGE_NOT_READY')
       if (page.chatId !== slot.chatId) throw problem('PAGE_MISMATCH')
       this.assertOpen(slot)
-      return this.lease(slot, slot.pageId!)
+      return this.lease(slot, slot.pageId!, role === 'developer' ? wake.delegation_id : undefined)
     } catch (error) {
       slot.busy = false
       if (!slot.pageId) this.slots.delete(key)
@@ -172,7 +181,7 @@ export class BrowserPages {
     return this.driver.inspect(pageId)
   }
 
-  private lease(slot: Slot, pageId: string): PageLease {
+  private lease(slot: Slot, pageId: string, delegationId?: string): PageLease {
     let released = false
     let sent = false
     return {
@@ -202,10 +211,11 @@ export class BrowserPages {
           throw problem('PAGE_CONFLICT')
         }
         if (!slot.audit) this.store.save(slot.id, {
-          archived: this.store.load(slot.id)?.archived ?? false, chatId: observed,
+          archived: this.store.load(slot.id)?.archived ?? false, chatId: observed, mode: 'task',
         })
         slot.pending = false
         slot.chatId = observed
+        if (delegationId) this.driver.dispatched?.(delegationId)
       },
       release: async () => {
         if (released) return

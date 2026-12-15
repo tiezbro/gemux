@@ -33,7 +33,6 @@ egolite:
   web:
     mode: task
     model: neon
-    allow_chat_fallback: false
 
 upstream_agents:
   - id: example

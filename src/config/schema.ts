@@ -25,16 +25,38 @@ const names = z.array(name).refine(unique)
 const port = z.int().min(1).max(65535)
 const token = z.string().min(32).max(4096).regex(/^[\x21-\x7e]+$/).refine(t => !t.includes('${'))
 const origin = z.httpUrl().refine(url => URL.canParse(url) && new URL(url).origin === url && !url.includes('*'))
+export const appMention = z.string().max(65).regex(/^@[A-Za-z0-9_.-]+(?: [A-Za-z0-9_.-]+)*$/)
+
+function privateSubnet(bind: string, subnet: string) {
+  const [base, width] = subnet.split('/')
+  const [first, second] = bind.split('.').map(Number)
+  const minimum = first === 10 ? 8 : first === 172 && second >= 16 && second < 32 ? 12
+    : first === 192 && second === 168 ? 16 : 33
+  if (Number(width) < minimum || Number(width) > 32) return false
+  const number = (value: string) => value.split('.').reduce((n, octet) => n * 256 + Number(octet), 0)
+  const size = 2 ** (32 - Number(width))
+  return Math.floor(number(bind) / size) * size === number(base)
+}
+
+const consoleConfig = z.strictObject({
+  bind: z.ipv4(), subnet: z.cidrv4(),
+  port: port.default(8788), tls_port: port.default(8790),
+  host: z.hostname().optional(),
+}).refine(c => c.port !== c.tls_port && privateSubnet(c.bind, c.subnet))
 
 const server = z.strictObject({
   ...access,
+  review: z.enum(['off', 'advisory', 'required']).default('off'),
+  max_self_heal_retries: z.int().min(0).max(3).default(3),
+  notify: z.boolean().default(true),
+  appearance: z.enum(['system', 'dark', 'light']).default('system'),
   public_host: z.union([z.ipv4(), z.ipv6(), z.hostname()]).default('0.0.0.0'),
   public_port: port.default(8787),
   control_host: z.literal('127.0.0.1').default('127.0.0.1'),
   control_port: z.literal(8788).default(8788),
   mcp_secret: z.string().regex(/^[0-9a-f]{64}$/),
   admin_token: token,
-  app_mention: z.string().min(1).default('@gemux'),
+  app_mention: appMention.default('@gemux'),
   allowed_origins: z.array(origin).refine(unique).default([]),
 }).refine(s => s.public_port !== s.control_port)
 
@@ -45,6 +67,8 @@ const tunnel = z.strictObject({
 }).refine(t => t.mode === 'off' || (!!t.token && t.public_url?.startsWith('https://') === true))
 
 const egolite = z.strictObject({
+  quiet: z.boolean().default(true),
+  lifecycle: z.enum(['adaptive', 'resident', 'demand']).default('adaptive'),
   executable: path.optional(),
   account: path.optional(),
   web: webPreferences.optional(),
@@ -67,7 +91,7 @@ function executable(command: string) {
 
 function fixedProgram({ cmd, args }: { cmd: string; args: string[] }) {
   const name = executable(cmd)
-  if (!name || /^[-\s]|\s/.test(name) || shell.test(name)) return false
+  if (!name || /^[-\s]|\s/.test(name) || shell.test(name) || name === 'gemux:worktree-check') return false
   // Reject explicit shell adapters inside fixed runners, including `env sh -c`.
   return !args.some((arg, index) =>
     shell.test(executable(arg)) && /^[-/]/.test(args[index + 1] ?? ''))
@@ -102,7 +126,10 @@ const preset = z.strictObject({
     packages: z.array(exact).refine(unique).optional(),
     scopes: names.optional(),
   }).optional(),
-}).refine(fixedProgram).transform((p, ctx) => {
+}).refine(fixedProgram).refine(p =>
+  (p.min_tests === undefined && p.warnings_as_errors === undefined) ||
+  (p.kind === 'test' && p.usage.includes('verify')), 'Test thresholds require a verification test preset'
+).transform((p, ctx) => {
   const entry = p.usage.includes('verify') ? scriptEntry(p.cmd, p.args) : undefined
   if (entry !== undefined && !exact.safeParse(entry).success) {
     ctx.addIssue({ code: 'custom', message: 'Invalid verification entry' })
@@ -127,6 +154,7 @@ const permissions = z.strictObject({
   gatekeeper: z.strictObject({
     enabled: z.boolean().default(true),
     verify_presets: names.default([]),
+    upstream_presets: names.optional(),
     max_self_heal_retries: z.int().max(3).min(0).default(3),
   }).prefault({}),
   review: z.enum(['off', 'advisory', 'required']).default('off'),
@@ -134,7 +162,20 @@ const permissions = z.strictObject({
   snapshot_retention: z.int().positive().default(20),
 })
 
-function withModes<T extends z.infer<typeof permissions>>(w: T) {
+function withModes<T extends z.infer<typeof permissions>>(w: T, ctx: z.RefinementCtx) {
+  // A manual-only check assigned to the original caller must pin its entry
+  // script just like a fixed check. Other manual commands keep their policy.
+  for (const key of w.gatekeeper.upstream_presets ?? []) {
+    const rule = w.presets[key]
+    if (!rule || rule.usage.includes('verify')) continue
+    const entry = scriptEntry(rule.cmd, rule.args)
+    if (entry === undefined) continue
+    if (!exact.safeParse(entry).success) {
+      ctx.addIssue({ code: 'custom', message: 'Invalid caller check entry' })
+      return z.NEVER
+    }
+    rule.entries = [...new Set([...(rule.entries ?? []), entry])]
+  }
   return { ...w, modes: w.modes ?? (w.trusted ? [...mode.options] : ['readonly' as const]) }
 }
 
@@ -142,10 +183,17 @@ function validPolicy(w: ReturnType<typeof withModes>) {
   if (!w.modes.includes(w.default_mode)) return false
   if (!w.trusted && (w.modes.some(m => m !== 'readonly') ||
       w.allowed_write_globs.length || Object.keys(w.presets).length)) return false
-  return w.gatekeeper.verify_presets.every((key, index, order) => {
+  const { verify_presets: fixed, upstream_presets: caller = [] } = w.gatekeeper
+  if (caller.length && (!w.gatekeeper.enabled || !fixed.length)) return false
+  return fixed.every((key, index, order) => {
     const check = w.presets[key]
     return check?.usage.includes('verify') &&
       check.depends_on?.every(dep => order.slice(0, index).includes(dep)) !== false
+  }) && caller.every((key, index) => {
+    const check = w.presets[key]
+    return !fixed.includes(key) && check?.usage.includes('manual') && !check.targets &&
+      !check.usage.includes('quick') &&
+      check.depends_on?.every(dep => fixed.includes(dep) || caller.slice(0, index).includes(dep)) !== false
   })
 }
 
@@ -168,22 +216,33 @@ const agent = z.strictObject({
   id: name,
   token,
   type: z.enum(['mock', 'mcp', 'native']).default('mock'),
-  adapter: z.literal('pi').optional(),
+  adapter: z.enum(['pi', 'stdio']).optional(),
   trusted_roots: z.array(path).refine(unique).default([]),
   workspaces: names,
   templates: names.default([]),
   modes: z.array(mode).refine(unique).default(() => [...mode.options]),
-  policy_source: z.literal('config').default('config'),
+  policy_source: z.enum(['config', 'host']).default('config'),
 }).refine(a => !a.adapter || a.type === 'native')
+  .refine(a => a.policy_source !== 'host' || a.type === 'native' &&
+    ((a.id === 'omp' && a.adapter === 'pi') || (a.id === 'hermes' && a.adapter === 'stdio')))
 
 export const configSchema = z.strictObject({
   server,
+  console: consoleConfig.optional(),
+  bridge: z.strictObject({
+    port, public_origin: origin.refine(site => site.startsWith('https://')).optional(),
+  }).optional(),
   upstream_agents: z.array(agent),
+  // Keys are opaque route identities, never client-supplied session names.
+  session_preferences: z.record(z.string().regex(/^[a-f0-9]{64}$/),
+    z.strictObject({ web: webPreferences })).optional(),
   workspaces: z.record(name, workspaceSchema),
   tunnel: tunnel.prefault({}),
   egolite: egolite.prefault({}),
   discovery: discovery.prefault({}),
 })
+  .refine(c => !c.bridge || ![c.server.public_port, c.server.control_port].includes(c.bridge.port))
+  .refine(c => !c.console || ![c.console.port, c.console.tls_port].includes(c.server.public_port))
   .refine(c => unique(c.upstream_agents.map(a => a.id)))
   .refine(c => unique([c.server.admin_token, c.server.mcp_secret, c.tunnel.token, ...c.upstream_agents.map(a => a.token)]))
   .refine(c => c.upstream_agents.every(a => a.workspaces.every(id => Object.hasOwn(c.workspaces, id))))
@@ -198,7 +257,18 @@ export type Config = z.infer<typeof configSchema>
 
 export function parseConfig(data: unknown): Config {
   const parsed = configSchema.safeParse(data)
-  if (parsed.success) return parsed.data
+  if (parsed.success) {
+    const source = data as z.input<typeof configSchema>
+    const { server, workspaces, discovery } = parsed.data
+    function inherit(policy: Pick<Workspace, 'gatekeeper' | 'review'>, raw?: z.input<typeof permissions>) {
+      policy.review = raw?.review ?? server.review
+      policy.gatekeeper.max_self_heal_retries =
+        raw?.gatekeeper?.max_self_heal_retries ?? server.max_self_heal_retries
+    }
+    for (const [id, workspace] of Object.entries(workspaces)) inherit(workspace, source.workspaces[id])
+    for (const [id, t] of Object.entries(discovery.templates)) inherit(t.policy, source.discovery?.templates?.[id]?.policy)
+    return parsed.data
+  }
   // Never include raw keys, parser messages or supplied credentials in diagnostics.
   const issue = parsed.error.issues[0]
   const section = String(issue.path[0])

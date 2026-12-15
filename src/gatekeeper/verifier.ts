@@ -3,6 +3,7 @@ import type { Mode } from '../config/schema.js';
 import { assess, problem, report, shouldSkip, type Check, type VerificationResult } from './report.js';
 import type { Executor } from '../sandbox/executor.js';
 import { entries, fail, freeze, version } from './inputs.js';
+import { usesWorktreeCheck, worktreeCheck, type ReadChanges } from './worktree-check.js';
 
 export type { Check, VerificationError, VerificationResult } from './report.js';
 
@@ -27,9 +28,10 @@ function validate(state: VerificationState, names: string[], limit: number) {
 }
 
 export class Verifier {
-  constructor(private readonly executor: Executor) {}
+  constructor(private readonly executor: Executor, private readonly changes?: ReadChanges) {}
 
   async freeze(): Promise<string> {
+    if (usesWorktreeCheck(this.executor.workspace) && !this.changes) fail('VERIFICATION_UNAVAILABLE');
     return freeze(this.executor).catch(() => fail('VERIFICATION_UNAVAILABLE'));
   }
 
@@ -40,7 +42,7 @@ export class Verifier {
   }
 
   async version(frozen?: string, globs?: string[]): Promise<string> {
-    return version(this.executor, frozen, globs).catch(() => fail('VERIFICATION_CHANGED'));
+    return version(this.executor, frozen, globs, this.changes).catch(() => fail('VERIFICATION_CHANGED'));
   }
 
   private readonly states = new Map<string, VerificationState>();
@@ -122,8 +124,10 @@ export class Verifier {
       } else {
         // The durable intent and the filesystem walk can both yield to revocation.
         await input.authorize?.();
-        const execution = await this.executor.run({ mode, preset, usage: 'verify', deadline, signal: input.signal });
-        const check = await assess(guard, workspace.presets[preset], execution);
+        const rule = workspace.presets[preset];
+        const check = usesWorktreeCheck(workspace) && this.changes
+          ? await worktreeCheck(this.executor, this.changes, Math.min(deadline, Date.now() + rule.timeout_sec * 1000), input.signal)
+          : await assess(guard, rule, await this.executor.run({ mode, preset, usage: 'verify', deadline, signal: input.signal }));
         if (await changed()) {
           check.status = 'failed';
           check.errors.push(conflict(preset));

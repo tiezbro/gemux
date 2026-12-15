@@ -13,6 +13,10 @@ export interface ConfigLease {
   close(): void
 }
 
+/** Only the native router can resolve a policy for a host-supplied checkout.
+ * Re-evaluate it on reload without turning it into a persistent project. */
+export type HostWorkspace = (config: Config, agent: Agent) => Workspace | undefined
+
 function location(path: string) {
   try {
     const root = realpathSync.native(path)
@@ -43,21 +47,25 @@ export function leaseFor(
   mode: Mode,
   directory: string | undefined,
   delegation: 'manual' | 'auto',
+  host?: HostWorkspace,
 ): ConfigLease {
   function grant() {
     const { server, upstream_agents, workspaces } = manager.current
     const agent = upstream_agents.find(a => a.id === agentId)
-    const workspace = workspaces[id]
-    if (!server.enabled || !agent?.enabled || !agent.workspaces.includes(id) || !agent.modes.includes(mode) ||
-        !workspace?.enabled || !workspace.modes.includes(mode)) return
+    if (!server.enabled || !agent?.enabled || !agent.modes.includes(mode)) return
+    if (host ? agent.policy_source !== 'host' : !agent.workspaces.includes(id)) return
+    const workspace = host ? host(manager.current, agent) : workspaces[id]
+    if (!workspace?.enabled || !workspace.modes.includes(mode)) return
     const policies = [server.delegation, agent.delegation, workspace.delegation]
-    if (policies.includes('off') || (delegation === 'auto' &&
-        (!workspace.trusted || policies.some(rule => rule !== 'auto')))) return
+    if (policies.includes('off')) return
+    if (delegation === 'auto' && (host ? agent.delegation !== 'auto'
+      : !workspace.trusted || policies.some(rule => rule !== 'auto'))) return
     const target = location(directory ?? workspace.root)
     if (!target) return
     // The router additionally verifies both directions of Git's linked worktree registration.
-    const roots = agent.trusted_roots.length ? agent.trusted_roots : [workspace.root]
-    if (!roots.some(root => inside(root, target.root))) return
+    if (host && directory !== target.root) return
+    if (agent.trusted_roots.length ? !agent.trusted_roots.some(root => inside(root, target.root))
+      : !host && !inside(workspace.root, target.root)) return
     return { agent, workspace, target }
   }
 
@@ -68,7 +76,8 @@ export function leaseFor(
   function recheck() {
     const current = grant()
     if (!current || current.agent.token !== agent.token || current.agent.type !== agent.type ||
-        current.agent.adapter !== agent.adapter || !agent.modes.every(grant => current.agent.modes.includes(grant)) ||
+        current.agent.adapter !== agent.adapter || current.agent.policy_source !== agent.policy_source ||
+        !agent.modes.every(grant => current.agent.modes.includes(grant)) ||
         !isDeepStrictEqual(current.target, target) || !preserved(workspace, current.workspace, mode)) {
       close()
       return

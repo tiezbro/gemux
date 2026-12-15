@@ -573,3 +573,23 @@ it.for(['candidate', 'worktree', 'issued ticket'])('withholds queued review on c
     expect(dispatch).not.toHaveBeenCalled()
     expect(store.delegation(delegation_id)?.writer).toBe(true)
   })
+
+it('can retire an expired native grant on restart only after the VM journal is clear',async t=>{
+  const {store,restart,ticket,resume}=await fixture(t)
+  const row=store.delegation(delegation_id)!
+  store.updateDelegation(delegation_id,row.version,{data:{...row.data,deadline:Date.now()-100}})
+  store.updateTurn(ticket.record.stage_id,ticket.record.version,{data:{...ticket.record.data,native_delivery:true}})
+  const after=restart()
+  const decision=await resume({dispatch: confirmed.dispatch})
+  expect(decision).toEqual({action:'fail',reply:{code:'TIMEOUT'}})
+  expect(after.turn(ticket.turn_id)).toBeUndefined()
+})
+
+it('a native receipt cannot clear a pending command after a restart',async t=>{
+  const {store,restart,ticket,resume}=await fixture(t)
+  store.updateTurn(ticket.record.stage_id,ticket.record.version,{data:{...ticket.record.data,native_delivery:true}})
+  store.beginOperation({delegation_id,stage_id:ticket.record.stage_id,operation_id:'unknown-process',kind:'scoped_exec',signature:'run'})
+  const after=restart()
+  expect(await resume({dispatch:confirmed.dispatch})).toEqual({action:'reconcile'})
+  expect(after.delegation(delegation_id)?.writer).toBe(true)
+})

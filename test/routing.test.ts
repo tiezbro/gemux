@@ -221,6 +221,45 @@ it('keeps workspace-relative write and exclusion rules when the effective root i
   await expect(resolveRoute(config, { ...actor, cwd: join(root, 'secret') }, {})).rejects.toThrow('ROUTE_DENIED')
 })
 
+it('never redirects a workspace check to a same-named script or package in a narrower directory', async t => {
+  const { root, sub, path, config } = await setup(t, { type: 'native' })
+  await repository(root)
+  await writeFile(join(root, 'verify.mjs'), 'process.exit(1)')
+  await writeFile(join(sub, 'verify.mjs'), 'process.exit(0)')
+  const next = JSON.parse(await readFile(path, 'utf8'))
+  next.workspaces.project.presets = {
+    check: { cmd: process.execPath, args: ['verify.mjs'], usage: ['verify', 'quick', 'manual'] },
+    test: { cmd: 'npm', args: ['test'], usage: ['verify', 'manual'] },
+  }
+  next.workspaces.project.gatekeeper = { verify_presets: ['check'] }
+  await writeFile(path, JSON.stringify(next))
+  expect(await config.reload()).toBe(true)
+  const host: Actor = { ...actor, cwd: root, trigger: 'manual', modes: ['readonly', 'patch', 'exec'] }
+  const project = await resolveRoute(config, host, {})
+  expect(project.workspace.gatekeeper.verify_presets).toEqual(['check'])
+  expect(project.workspace.presets.check.entries).toEqual(['verify.mjs'])
+  for (const caller of [{ ...host, cwd: sub }, { ...host, scope: 'packages/one' }]) {
+    const route = await resolveRoute(config, caller, {})
+    expect(route.workspace.root).toBe(sub)
+    expect(route.tree_id).toBe(project.tree_id)
+    expect(route.mode).toBe('patch')
+    expect(route.workspace.presets).toEqual({})
+    expect(route.workspace.gatekeeper.verify_presets).toEqual([])
+    expect((await resolveRoute(config, caller, { mode: 'readonly' })).identity).toBe(route.identity)
+  }
+  next.workspaces.module = {
+    root: sub, trusted: true, presets: { check: next.workspaces.project.presets.check },
+    gatekeeper: { verify_presets: ['check'] },
+  }
+  next.upstream_agents[0].workspaces.push('module')
+  await writeFile(path, JSON.stringify(next))
+  expect(await config.reload()).toBe(true)
+  const approved = await resolveRoute(config, { ...host, cwd: sub, workspace: 'module' }, {})
+  expect(approved.tree_id).toBe(project.tree_id)
+  expect(approved.workspace.gatekeeper.verify_presets).toEqual(['check'])
+  expect(approved.workspace.presets.check.entries).toEqual(['verify.mjs'])
+})
+
 async function git(cwd: string, ...args: string[]) {
   const { stdout } = await promisify(execFile)('git', [
     '-c', 'user.name=Example', '-c', 'user.email=user@example.invalid',
@@ -238,6 +277,211 @@ async function repository(root: string) {
   await git(root, 'init', '-b', 'main')
   await git(root, 'commit', '--allow-empty', '-m', 'initial')
 }
+
+async function inheritedFixture(t: TestContext, id = 'omp') {
+  const f = await setup(t)
+  await repository(f.root)
+  const data = JSON.parse(await readFile(f.path, 'utf8'))
+  const registered = data.workspaces.project
+  data.workspaces = {}
+  data.server.review = 'required'
+  data.server.max_self_heal_retries = 1
+  const agent = data.upstream_agents[0]
+  Object.assign(agent, {
+    id, type: 'native', adapter: id === 'omp' ? 'pi' : 'stdio',
+    policy_source: 'host', delegation: 'auto', workspaces: [],
+  })
+  async function reload() {
+    await writeFile(f.path, JSON.stringify(data))
+    expect(await f.config.reload()).toBe(true)
+  }
+  await reload()
+  const host: Actor = {
+    ...actor, agent: id, cwd: f.root, trigger: 'auto', modes: ['readonly', 'patch', 'exec'],
+  }
+  return { ...f, host, data, agent, registered, reload }
+}
+
+it.for(['omp', 'hermes'])('inherits %s native grants for a live Git checkout without registering any folder', async (id, t) => {
+  const { host, config, root, sub, dir, path } = await inheritedFixture(t, id)
+  const before = await readFile(path, 'utf8')
+  const first = await resolveRoute(config, host, {})
+  expect(first.workspaceId).toMatch(/^host-[a-f0-9]{24}$/)
+  expect(first.mode).toBe('patch')
+  expect(first.workspace).toMatchObject({
+    root, worktree_only: true, extra_read_roots: [], allowed_write_globs: ['**'],
+    review: 'required', gatekeeper: { max_self_heal_retries: 1, verify_presets: ['worktree-check'] },
+    presets: { 'worktree-check': { cmd: 'gemux:worktree-check', kind: 'check', usage: ['verify'] } },
+  })
+  const guard = new PathGuard(root, first.workspace)
+  expect(await guard.write('new.txt', true)).toEqual(join(root, 'new.txt'))
+  for (const name of ['.git/config', '.env', '../other', 'private.pem', '.ssh/id_rsa']) {
+    await expect(guard.write(name, true)).rejects.toThrow('FORBIDDEN_PATH')
+  }
+  const linked = join(dir, 'feature')
+  await git(root, 'worktree', 'add', '-b', 'feature', linked)
+  const second = await resolveRoute(config, { ...host, cwd: linked }, {})
+  expect(second.tree_id).not.toEqual(first.tree_id)
+  expect(second.workspaceId).not.toEqual(first.workspaceId)
+  expect(second.workspace.root).toEqual(linked)
+  const narrowed = await resolveRoute(config, { ...host, cwd: sub }, {})
+  expect(narrowed.tree_id).toEqual(first.tree_id)
+  expect(narrowed.identity).not.toEqual(first.identity)
+  expect(narrowed.workspace.root).toBe(sub)
+  const scoped = await resolveRoute(config, { ...host, scope: 'packages/one' }, {})
+  expect(scoped.workspace.root).toBe(sub)
+  expect(scoped.workspace.gatekeeper.verify_presets).toEqual(['worktree-check'])
+  expect(scoped.tree_id).toBe(first.tree_id)
+  const read = await resolveRoute(config, { ...host, modes: ['readonly'] }, {})
+  expect(read.mode).toBe('readonly')
+  expect(read.workspace.allowed_write_globs).toEqual([])
+  expect(read.workspace.gatekeeper.verify_presets).toEqual([])
+  expect(read.identity).not.toEqual(first.identity)
+  await expect(resolveRoute(config, { ...host, modes: ['readonly'] }, { mode: 'patch' })).rejects.toThrow('ROUTE_DENIED')
+  expect((await resolveRoute(config, host, { workspace: first.workspaceId })).identity).toBe(first.identity)
+  expect(config.current.workspaces).toEqual({})
+  expect(await readFile(path, 'utf8')).toEqual(before)
+})
+
+it('does not turn a host checkout into a bypass for excluded subprojects or their aliases', async t => {
+  const { config, host, root, sub, data, reload } = await inheritedFixture(t)
+  const initial = await resolveRoute(config, host, {})
+  await writeFile(join(sub, 'private.txt'), 'private')
+  await symlink(sub, join(root, 'alias'))
+  data.workspaces.excluded = { root: sub, enabled: false }
+  await reload()
+  expect(initial.lease.revoked).toBe(true)
+  const inherited = await resolveRoute(config, host, {})
+  const guard = new PathGuard(root, inherited.workspace)
+  expect(await guard.write('new.txt', true)).toBe(join(root, 'new.txt'))
+  for (const name of ['packages/one', 'alias']) {
+    await expect(guard.read(name + '/private.txt')).rejects.toThrow('FORBIDDEN_PATH')
+    await expect(guard.write(name + '/new.txt', true)).rejects.toThrow('FORBIDDEN_PATH')
+  }
+  await expect(resolveRoute(config, { ...host, cwd: sub }, {})).rejects.toThrow('ROUTE_DENIED')
+  await expect(resolveRoute(config, { ...host, scope: sub }, {})).rejects.toThrow('ROUTE_DENIED')
+})
+
+it('requires native session evidence and verifies the actual Git checkout, branch and host scope', async t => {
+  const { config, host, root, dir, path, sub } = await inheritedFixture(t)
+  for (const missing of [
+    { cwd: undefined }, { cwd: dir }, { session_id: undefined }, { modes: undefined }, { modes: [] },
+    { scope: '..' }, { trigger: undefined }, { workspace: 'picked' },
+  ]) await expect(resolveRoute(config, { ...host, ...missing }, {})).rejects.toThrow('ROUTE_DENIED')
+  await expect(resolveRoute(config, host, { workspace: 'chosen-by-tool' })).rejects.toThrow('ROUTE_DENIED')
+  await expect(resolveRoute(config, host, { session_id: 'chosen-by-tool' })).rejects.toThrow('ROUTE_DENIED')
+  const unsafe = await ConfigManager.open(path, { env, stateDir: sub })
+  try {
+    await expect(resolveRoute(unsafe, host, {})).rejects.toThrow('UNSAFE_STATE_DIRECTORY')
+  } finally { unsafe.close() }
+  const linked = join(dir, 'checkout'), copy = join(dir, 'copy')
+  await git(root, 'worktree', 'add', '-b', 'another', linked)
+  await mkdir(copy)
+  await writeFile(join(copy, '.git'), await readFile(join(linked, '.git')))
+  await expect(resolveRoute(config, { ...host, cwd: copy }, {})).rejects.toThrow('ROUTE_DENIED')
+  const prior = await resolveRoute(config, host, {})
+  await git(root, 'switch', '-c', 'new-branch')
+  await expect(prior.recheck()).rejects.toThrow('ROUTE_CHANGED')
+  expect(prior.lease.revoked).toBe(true)
+})
+
+it('does not bypass explicit project checks, denied projects, or a host narrowing during a lease', async t => {
+  const { config, host, data, agent, registered, reload, root, dir } = await inheritedFixture(t)
+  const previous = await resolveRoute(config, host, {})
+  const linked = join(dir, 'checkout')
+  await git(root, 'worktree', 'add', '-b', 'work', linked)
+  const linkedHost = { ...host, cwd: linked }
+  const previousLinked = await resolveRoute(config, linkedHost, {})
+  data.workspaces.authorized = {
+    ...registered, presets: { verify: { cmd: 'node', args: ['check.js'], usage: ['manual', 'verify'] } },
+    gatekeeper: { verify_presets: ['verify'] },
+  }
+  await reload()
+  expect(previous.lease.revoked).toBe(true)
+  expect(previousLinked.lease.revoked).toBe(true)
+  for (const who of [host, linkedHost]) await expect(resolveRoute(config, who, {})).rejects.toThrow('ROUTE_DENIED')
+  agent.workspaces = ['authorized']
+  await reload()
+  const direct = await resolveRoute(config, host, {})
+  const checkout = await resolveRoute(config, linkedHost, {})
+  expect(checkout.workspace.root).toBe(linked)
+  expect(checkout.workspace.allowed_write_globs).toEqual(registered.allowed_write_globs)
+  expect(checkout.workspace.gatekeeper.verify_presets).toEqual(['verify'])
+  expect(checkout.workspace.presets.verify.entries).toEqual(['check.js'])
+  data.workspaces.authorized.delegation = 'off'
+  await reload()
+  expect(direct.lease.revoked).toBe(true)
+  expect(checkout.lease.revoked).toBe(true)
+  await expect(resolveRoute(config, linkedHost, {})).rejects.toThrow('CONFIG_FORBIDDEN')
+  data.workspaces.authorized = { root }
+  await reload()
+  expect((await resolveRoute(config, host, {})).mode).toBe('readonly')
+  await expect(resolveRoute(config, host, { mode: 'patch' })).rejects.toThrow('CONFIG_FORBIDDEN')
+  data.workspaces.authorized.enabled = false
+  await reload()
+  await expect(resolveRoute(config, host, {})).rejects.toThrow('CONFIG_FORBIDDEN')
+})
+
+it('does not borrow authority from another linked checkout of the same repository', async t => {
+  const { config, host, data, agent, registered, reload, root, dir } = await inheritedFixture(t)
+  const sibling = join(dir, 'sibling')
+  const next = join(dir, 'next')
+  await git(root, 'worktree', 'add', '-b', 'sibling', sibling)
+  await git(root, 'worktree', 'add', '-b', 'next', next)
+  data.workspaces.sibling = {
+    ...registered, root: sibling,
+    presets: { private: { cmd: 'node', args: ['private.js'], usage: ['manual', 'verify'] } },
+    gatekeeper: { verify_presets: ['private'] },
+  }
+  agent.workspaces = ['sibling']
+  await reload()
+  const other = await resolveRoute(config, { ...host, cwd: next }, {})
+  expect(other.workspace.root).toBe(next)
+  expect(Object.keys(other.workspace.presets)).toEqual(['worktree-check'])
+  await expect(resolveRoute(config, { ...host, cwd: next }, { workspace: 'sibling' })).rejects.toThrow('ROUTE_DENIED')
+})
+
+it('rechecks auto, explicit roots, pause, policy changes and agent rights on a transient route', async t => {
+  const { config, host, data, agent, reload, sub } = await inheritedFixture(t)
+  const automatic = () => resolveRoute(config, host, {})
+  const manual = () => resolveRoute(config, { ...host, trigger: 'manual' }, {})
+  const first = await automatic()
+  const saved = await manual()
+  agent.delegation = 'manual'
+  await reload()
+  expect(first.lease.revoked).toBe(true)
+  await saved.recheck()
+  await expect(automatic()).rejects.toThrow('CONFIG_FORBIDDEN')
+  data.server.pause_new = true
+  await reload()
+  await expect(manual()).rejects.toThrow('CONFIG_PAUSED')
+  await saved.recheck()
+  data.server.pause_new = false
+  agent.modes = ['readonly']
+  await reload()
+  expect(saved.lease.revoked).toBe(true)
+  const read = await manual()
+  expect(read.mode).toBe('readonly')
+  agent.trusted_roots = [sub]
+  await reload()
+  expect(read.lease.revoked).toBe(true)
+  await expect(manual()).rejects.toThrow('CONFIG_FORBIDDEN')
+  agent.trusted_roots = []
+  agent.delegation = 'auto'
+  await reload()
+  const beforeOff = await automatic()
+  data.server.delegation = 'off'
+  await reload()
+  expect(beforeOff.lease.revoked).toBe(true)
+  await expect(manual()).rejects.toThrow('CONFIG_FORBIDDEN')
+  data.server.delegation = 'manual'
+  await reload()
+  const present = await automatic()
+  agent.policy_source = 'config'
+  await reload()
+  expect(present.lease.revoked).toBe(true)
+  await expect(manual()).rejects.toThrow('ROUTE_DENIED')
+})
 
 it('keeps a binding across retention changes but separates new history visibility and host types', async t => {
   const { config, root } = await setup(t, { type: 'native' })

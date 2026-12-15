@@ -49,8 +49,10 @@ export type Review = z.infer<typeof review>
 const routing = { workspace: id.optional(), session_id: id.optional() }
 export const northInputs = {
   delegate_turn: z.strictObject({
-    action: z.enum(['start', 'resume', 'answer', 'finish_handoff']).optional(),
+    action: z.enum(['start', 'resume', 'answer', 'finish_handoff', 'takeover', 'acknowledge', 'reject_conflict']).optional(),
     delegation_id: id.optional(), operation_id: id.optional(), ...routing,
+    tool: id.optional(), args: z.record(z.string(), z.unknown()).optional(),
+    receipt_sha256: z.string().regex(/^[a-f0-9]{64}$/).optional(), displayed: z.boolean().optional(),
     prompt: text.optional(), mode: z.enum(['readonly', 'patch', 'exec']).optional(),
     context_files: z.array(path).max(8).optional(), constraints: z.array(text).optional(),
     acceptance_criteria: z.array(text).optional(), verify_presets: z.array(id).optional(),

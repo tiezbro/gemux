@@ -26,7 +26,7 @@ const terminalFailure = z.looseObject({
   delegation_id: text, status: z.enum(['failed', 'cancelled', 'recovering']),
   next_action: text, error: z.looseObject({ code: text }),
 })
-const northResult = z.union([delegation, terminalFailure])
+export const northResult = z.union([delegation, terminalFailure])
 const updated = z.looseObject({
   operation_id: text, snapshot_id: text.optional(), snapshot_ids: paths, changed: paths, hashes: item,
 })
@@ -52,7 +52,7 @@ const submit = z.union([
 ])
 
 export const outputs = {
-  delegate_turn: northResult,
+  delegate_turn: z.union([northResult, z.looseObject({ delegation_id: text, takeover_result: item })]),
   cross_review: northResult,
   reset_session: z.looseObject({
     status: z.enum(['unchanged', 'registered', 'applied']), binding_id: text.optional(), page_cleanup: text,

@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { expect, test } from 'vitest'
-import type { Wake } from '../src/browser/dispatcher.js'
+import type { Wake, WebContext } from '../src/browser/dispatcher.js'
 import type { EgoSend } from '../src/browser/ego.js'
 import { BrowserPages, type PageState } from '../src/browser/pages.js'
 import { WebDispatcher, type PageSource } from '../src/browser/web.js'
@@ -49,6 +49,36 @@ function task(): Wake {
     turn_id: 'turn_' + randomBytes(16).toString('hex'), executor: randomBytes(32).toString('hex'),
   }
 }
+
+test('rejects legacy web options before opening a page, including for drivers without an options list', async () => {
+  const { pool, driver, tabs, sent } = setup()
+  const web = new WebDispatcher(pool, driver)
+  for (const rejected of [{ mode: 'chat' }, { thinking: 'default' }, { allow_chat_fallback: false }]) {
+    const wake = task()
+    const preferences = { mode: 'task', model: 'neon', ...rejected } as WebContext['preferences']
+    await expect(web.dispatch(wake, { preferences, appMention: '@gemux', authorize: async () => {} }))
+      .rejects.toMatchObject({ code: 'INVALID_WEB_PREFERENCES' })
+    await web.stop(wake)
+  }
+  expect(tabs.size).toBe(0)
+  expect(sent).toEqual([])
+})
+
+test('an available Task Auto cannot replace Neon, but an explicit Auto request can send', async () => {
+  const { pool, driver, source, sent } = setup()
+  const auto = { mode: 'task', model: 'auto' } as const
+  const web = new WebDispatcher(pool, { ...driver, available: async () => [auto] }, source)
+  const first = task()
+  await expect(web.dispatch(first)).rejects.toMatchObject({ code: 'MODEL_UNAVAILABLE' })
+  await web.stop(first)
+  expect(sent).toEqual([])
+  const second = task()
+  await web.dispatch(second, { preferences: auto, appMention: '@gemux', authorize: async () => {} })
+  expect(sent).toHaveLength(1)
+  expect(JSON.parse(sent[0])).toMatchObject(auto)
+  await web.finish(second)
+  await pool.close()
+})
 
 test('only an independent live page and stage match unlocks an executor, never its task reference', async () => {
   const { pool, driver, source, tabs, auth, sent } = setup()
