@@ -22,6 +22,9 @@ def restrict_files(files, scratch, program, node, runtime, binaries):
     rules = check(call(444, c.byref(handled), c.sizeof(handled), 0))
 
     class Beneath(c.Structure):
+        # Explicitly preserve the 12-byte packed layout. Python 3.14 otherwise
+        # writes a deprecation warning into the verified program's output.
+        _layout_ = "ms"
         _pack_ = 1
         _fields_ = [("access", c.c_uint64), ("fd", c.c_int32)]
 

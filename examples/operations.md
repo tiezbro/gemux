@@ -1,6 +1,6 @@
 # Operating gemux v0.2.0
 
-Use Git and Node.js 22.5+. We recommend Node.js 24 for the browser host and Hermes. Start with a dedicated directory outside any working tree. Verify the release checksums before unpacking. From the unpacked portable directory, run the commands below. The npm package provides the same CLI as `gemux`.
+Use Git and Node.js 22.5+. The CLI enables SQLite when needed. For the browser host and Hermes, use a runtime that can import `node:sqlite` without a flag, such as Node.js 24. Start with a dedicated directory outside any working tree. Verify the release checksums before unpacking. From the unpacked portable directory, run the commands below. The npm package provides the same CLI as `gemux`.
 
 ## First run
 

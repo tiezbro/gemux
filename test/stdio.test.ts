@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
-import { createRequire, isBuiltin } from 'node:module'
+import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -17,7 +17,8 @@ import type { Actor, NorthInputs, ToolHost } from '../src/mcp/contracts.js'
 import { listenMcp } from '../src/mcp/server.js'
 
 const cleanup: (() => Promise<void>)[] = []
-const nodeArgs = [...isBuiltin('node:sqlite') ? [] : ['--experimental-sqlite'],
+// A flagged Vitest worker can import SQLite even when a fresh child cannot.
+const nodeArgs = [...process.execArgv.filter(flag => flag === '--experimental-sqlite'),
   '--import', createRequire(import.meta.url).resolve('tsx'), '--input-type=module', '-e']
 
 // Observe outgoing MCP notifications at the HTTP boundary. A process can

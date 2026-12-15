@@ -200,7 +200,7 @@ Gemini 领取任务时能看到本轮实际可用的能力。你只授权阅读�
 
 ## 从安装到第一份委派
 
-使用 Git 和 Node.js 22.5.0 或更高版本。运行外置浏览器宿主和 Hermes 时推荐 Node.js 24。已有安装请先备份私有配置、凭据和状态目录。升级前移除 Chat 模式、`thinking` 和 `allow_chat_fallback`，保留 `mode: task`。旧聊天记录仍可查看，原 Chat 绑定需要换成新的 Task 对话。
+使用 Git 和 Node.js 22.5.0 或更高版本。命令行会按需启用 SQLite。外置浏览器宿主和 Hermes 需要能直接加载 `node:sqlite` 的运行环境，推荐 Node.js 24。已有安装请先备份私有配置、凭据和状态目录。升级前移除 Chat 模式、`thinking` 和 `allow_chat_fallback`，保留 `mode: task`。旧聊天记录仍可查看，原 Chat 绑定需要换成新的 Task 对话。
 
 [![接入地址图。管理与上游在本机，Gemini 通过独立的 HTTPS 地址调用工具。](./assets/readme/connections.zh-CN.svg)](./assets/readme/connections.zh-CN.svg)
 

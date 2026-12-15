@@ -200,7 +200,7 @@ Open the [local console](http://127.0.0.1:8788/) to see who is working, which ta
 
 ## From installation to the first delegation
 
-Use Git and Node.js 22.5.0 or newer. We recommend Node.js 24 for the paired host and Hermes. Before upgrading, back up your private configuration, credentials and state. Remove Chat preferences, `thinking` and `allow_chat_fallback`. Keep `mode: task`. Earlier Chat history remains visible. Start a fresh Task conversation for a former Chat binding.
+Use Git and Node.js 22.5.0 or newer. The CLI enables SQLite when needed. For the paired host and Hermes, use a runtime that can import `node:sqlite` without a flag, such as Node.js 24. Before upgrading, back up your private configuration, credentials and state. Remove Chat preferences, `thinking` and `allow_chat_fallback`. Keep `mode: task`. Earlier Chat history remains visible. Start a fresh Task conversation for a former Chat binding.
 
 [![Local management and upstream connections, with a separate HTTPS tool endpoint for Gemini](./assets/readme/connections.svg)](./assets/readme/connections.svg)
 
