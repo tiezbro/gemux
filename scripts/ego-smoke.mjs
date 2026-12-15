@@ -22,12 +22,12 @@ const fixture = `<!doctype html>
 <input id=editor>
 <button id=appOption onclick="appChip.hidden=false;editor.value=''">@gemux</button>
 <span id=appChip hidden>@gemux</span>
-<button id=modeTask onclick="modeChat.hidden=false;modeTask.hidden=true">task</button>
-<span id=modeChat hidden>chat</span>
-<span id=availableChatNeonHigh>chat neon high</span>
+<button id=modeTask onclick="chooseTask.hidden=false;modeTask.hidden=true">task</button>
+<button id=chooseTask hidden onclick="modeTask.hidden=false;chooseTask.hidden=true">select task</button>
+<span id=availableTaskNeon>task neon</span>
 <button id=availableTaskAuto disabled>auto</button>
-<span id=availableChatCarbon hidden>carbon</span>
-<span id=modelNeon>Neon</span><span id=thinkingHigh>High</span>
+<span id=availableTaskCarbon hidden>carbon</span>
+<span id=modelNeon>Neon</span>
 <input type=file id=fileInput multiple onchange="attachment.textContent=this.files[0].name;attachment.hidden=false">
 <span id=attachment hidden></span>
 <button id=send onclick="go()">post</button>
@@ -50,10 +50,9 @@ function go(){
 </script>`
 const selectors = Object.fromEntries([
   'account', 'editor', 'appOption', 'appChip', 'fileInput', 'attachment', 'uploading', 'blocked',
-  'modeTask', 'modeChat', 'modelNeon', 'thinkingHigh', 'send', 'active', 'stop', 'stopped', 'deleted',
-  'availableChatNeonHigh', 'availableTaskAuto', 'availableChatCarbon', 'login', 'approval',
+  'modeTask', 'chooseTask', 'modelNeon', 'send', 'active', 'stop', 'stopped', 'deleted',
+  'availableTaskNeon', 'availableTaskAuto', 'availableTaskCarbon', 'login', 'approval',
 ].map(key => [key, '#' + key]))
-selectors.chooseChat = '#modeTask'
 selectors.stop = '#stopButton'
 selectors.sent = '.sent'
 let browser
@@ -86,13 +85,9 @@ try {
   for (const concurrency of [2, 4, 6]) {
     const ids = await Promise.all(Array.from({ length: concurrency }, () => driver.open()))
     const chats = await Promise.all(ids.map(async (id, index) => {
-      assert.deepEqual(await driver.available(id), [
-        { mode: 'task', model: 'neon' },
-        { mode: 'chat', model: 'neon', thinking: 'high' },
-      ])
+      assert.deepEqual(await driver.available(id), [{ mode: 'task', model: 'neon' }])
       const wake = request()
       if (index === 0) Object.assign(wake, {
-        mode: 'chat', thinking: 'high',
         attachments: [{ name: 'test.txt', mimeType: 'text/plain', buffer: Buffer.from('test') }],
       })
       const actual = await driver.send(id, wake)
@@ -114,7 +109,41 @@ try {
     console.log('Offline browser tabs, distinct receipts and restored chat:', concurrency)
   }
 
+  const unselected = await driver.open()
+  const unselectedPage = pages.at(-1)
+  await unselectedPage.click('#modeTask')
+  await assert.rejects(driver.send(unselected, { ...request(), mode: 'chat' }), { code: 'BROWSER_CONFIG' })
+  await assert.rejects(driver.send(unselected, { ...request(), allow_chat_fallback: false }), { code: 'BROWSER_CONFIG' })
+  assert.equal(await unselectedPage.inputValue('#editor'), '')
+  assert.deepEqual(await driver.available(unselected), [{ mode: 'task', model: 'neon' }])
+  await driver.send(unselected, request())
+  assert.equal(await unselectedPage.isVisible('#modeTask'), true)
+  assert.equal(await unselectedPage.locator('.sent').count(), 1)
+  await driver.stop(unselected)
+  await driver.close(unselected)
+
   await verifySharedEndpoint(driver)
+  const multiword = await driver.open()
+  const multiwordPage = pages.at(-1)
+  await multiwordPage.evaluate(() => {
+    appOption.textContent = appChip.textContent = 'Gemux South'
+    const other = appOption.cloneNode(true)
+    other.textContent = 'Gemux Southern'
+    appOption.after(other)
+  })
+  await driver.send(multiword, { ...request(), appMention: '@Gemux South' })
+  await driver.stop(multiword)
+  await driver.close(multiword)
+  const ambiguous = await driver.open()
+  const ambiguousPage = pages.at(-1)
+  await ambiguousPage.evaluate(() => {
+    const duplicate = appOption.cloneNode(true)
+    duplicate.textContent = 'Gemux'
+    appOption.after(duplicate)
+  })
+  await assert.rejects(driver.send(ambiguous, request()), { code: 'PAGE_NOT_READY' })
+  assert.equal(await ambiguousPage.locator('.sent').count(), 0)
+  assert(!/turn_[a-f0-9]{32}/.test(await ambiguousPage.inputValue('#editor')))
   const id = await driver.open()
   const page = pages.at(-1)
   const visible = async (key, show) => page.locator('#' + key).evaluate((el, yes) => { el.hidden = !yes }, show)
@@ -161,6 +190,30 @@ try {
   await other.evaluate(() => document.querySelector('#appChip').textContent = '@another')
   await assert.rejects(driver.send(wrongApp, request()), { code: 'PAGE_NOT_READY' })
   assert.equal(await other.inputValue('#editor'), '')
+  for (const tamper of ['prefix', 'suffix', 'wrong-app', 'missing-app', 'duplicate', 'newer-message']) {
+    const id = await driver.open()
+    const tab = pages.at(-1)
+    await tab.evaluate(mode => {
+      const post = window.go
+      window.go = () => {
+        post()
+        const line = document.querySelector('.sent')
+        if (mode === 'prefix') line.textContent = 'unrelated ' + line.textContent
+        if (mode === 'suffix') line.textContent += ' EXTRA'
+        if (mode === 'wrong-app') line.textContent = line.textContent.replace('@gemux', '@other')
+        if (mode === 'missing-app') line.textContent = line.textContent.replace('@gemux ', '')
+        if (mode === 'duplicate') line.after(line.cloneNode(true))
+        if (mode === 'newer-message') {
+          const next = line.cloneNode(true)
+          next.textContent = 'A different user message'
+          line.after(next)
+        }
+      }
+    }, tamper)
+    await assert.rejects(driver.send(id, request()), { code: 'PAGE_PENDING' }, tamper)
+    await assert.rejects(driver.send(id, request()), { code: 'PAGE_PENDING' })
+    assert.equal(await tab.evaluate(() => count), 1)
+  }
   for (const afterUpload of [false, true]) {
     const lease = await driver.open()
     const source = pages.at(-1)
@@ -183,8 +236,8 @@ try {
 }
 
 
-// The real page driver and both MCP listeners run together. Only this isolated
-// fixture supplies a private request channel. No Google proof is inferred.
+// Offline DOM and synthetic SDK clients exercise both actual MCP listeners.
+// The shared south endpoint routes calls by the ticket in each confirmed wake.
 async function verifySharedEndpoint(driver) {
   const configPath = join(home, 'config.yaml')
   const env = Object.fromEntries(['SOUTH', 'ADMIN', 'HOST'].map(k => [k, randomBytes(32).toString('hex')]))
@@ -200,78 +253,51 @@ async function verifySharedEndpoint(driver) {
     upstream_agents: [{ id: 'pi', token: '${HOST}', type: 'native', adapter: 'pi', workspaces: keys }],
     workspaces,
   }))
-  const proofs = new Map()
-  const attached = keys.map(() => Promise.withResolvers())
-  let next = 0
-  const source = {
-    async arm(stage) {
-      for (const page of pages.filter(p => !p.isClosed())) {
-        const session = await browser.newCDPSession(page)
-        const { targetInfo } = await session.send('Target.getTargetInfo').finally(() => session.detach())
-        if (targetInfo.targetId === stage.pageId) {
-          const token = randomBytes(32).toString('hex')
-          proofs.set(token, { stage, page })
-          attached[next++].resolve({ token, page })
-          return
-        }
-      }
-      throw Error('Managed page missing')
-    },
-    async identify(request) {
-      const entry = proofs.get(request.headers.get('fixture-channel'))
-      if (entry) return { ...entry.stage, chatId: new URL(entry.page.url()).pathname.split('/').at(-1) }
-    },
-    async revoke({ stage_id }) {
-      for (const [token, entry] of proofs) if (entry.stage.stage_id === stage_id) proofs.delete(token)
-    },
-    async probe() { return 'stopped' },
-  }
   const daemon = await startDaemon({
     configPath, stateDir: join(home, 'state'), testLoopback: true, env,
-    web: { driver, source, limits: () => ({ tabs: 2, concurrency: 2 }) },
+    web: { driver, limits: () => ({ tabs: 2, concurrency: 2 }) },
   })
   const clients = []
   const outcomes = []
   try {
     const pi = createPiNorth({ agent: 'pi', token: env.HOST, testLoopbackUrl: daemon.northUrl })
     const calls = []
-    for (const [i, key] of keys.entries()) {
+    for (const key of keys) {
+      const opened = browser.waitForEvent('page', { timeout: 15_000 })
       const result = pi.north({
         agent: 'pi', caller: 'fixture', cwd: workspaces[key].root, session_id: 'shared',
         modes: ['readonly'], trigger: 'manual',
       }, 'delegate_turn', { delegation_id: key, prompt: 'Read the sample.', deadline: Date.now() + 30000 })
       outcomes.push(result)
-      const { token, page } = await Promise.race([attached[i].promise, result.then(() => assert.fail('No page'))])
+      const page = await Promise.race([opened, result.then(() => assert.fail('No page'))])
       const line = await page.locator('.sent').textContent()
-      assert(!line.includes(token))
-      const turn_id = line.match(/turn_[a-f0-9]{32}/)?.[0]
+      const turn_id = line.match(/^@gemux Call claim_turn with turn_id="(turn_[a-f0-9]{32})"\. Follow the task and use submit_turn to finish\.$/)?.[1]
       assert(turn_id)
       const client = new Client({ name: 'synthetic', version: '1' })
       clients.push(client)
-      await client.connect(new StreamableHTTPClientTransport(new URL(daemon.southUrl), {
-        requestInit: { headers: { 'fixture-channel': token } },
-      }))
-      calls.push({ client, turn_id })
+      await client.connect(new StreamableHTTPClientTransport(new URL(daemon.southUrl)))
+      calls.push({ client, turn_id, page })
     }
-    for (const index of [1, 0]) {
-      const { client } = calls[index]
-      const denied = await client.callTool({ name: 'claim_turn', arguments: { turn_id: calls[1 - index].turn_id } })
-      assert(denied.isError && !JSON.stringify(denied).includes('sample.txt'))
-    }
-    for (const [i, { client, turn_id }] of calls.entries()) {
+    assert.equal(new Set(calls.map(call => call.turn_id)).size, 2)
+    assert.equal(new Set(calls.map(call => call.page.url())).size, 2)
+    await Promise.all(calls.map(async ({ client, turn_id, page }, i) => {
       const call = async (name, extra) => {
         const response = await client.callTool({ name, arguments: { turn_id, ...extra } })
         assert.equal(response.isError, false, name)
         return response.structuredContent
       }
+      const denied = await client.callTool({ name: 'claim_turn', arguments: { turn_id: 'turn_' + '0'.repeat(32) } })
+      assert(denied.isError && !JSON.stringify(denied).includes('sample.txt'))
       await call('claim_turn')
       const { items } = await call('batch_read', { items: [{ path: 'sample.txt' }] })
       assert.equal(items[0].text, values[i])
       await call('submit_turn', { action: 'deliver', operation_id: 'final', body: items[0].text })
       assert.equal((await outcomes[i]).delivery.body, values[i])
-    }
-    assert.equal(proofs.size, 0)
-    console.log('Offline Ego + both MCP endpoints: 2 isolated reads, 2 swapped claims refused, 2 original deliveries.')
+      assert.equal(await page.locator('.sent').count(), 1)
+      const expired = await client.callTool({ name: 'claim_turn', arguments: { turn_id } })
+      assert(expired.isError && !JSON.stringify(expired).includes('sample.txt'))
+    }))
+    console.log('Offline Ego + native MCP: 2 isolated reads, unknown and revoked tickets refused, 2 original deliveries.')
   } finally {
     await Promise.allSettled(clients.map(client => client.close()))
     await daemon.close()

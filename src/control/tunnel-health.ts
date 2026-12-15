@@ -1,0 +1,100 @@
+import { randomBytes } from 'node:crypto'
+import { lookup } from 'node:dns'
+import https from 'node:https'
+import { BlockList, isIP, type LookupFunction } from 'node:net'
+import type { Config } from '../config/schema.js'
+import { connectorOrigin } from '../control-web/connector.js'
+
+type Probe = (url: URL, signal: AbortSignal) => Promise<boolean>
+
+// The console cannot choose a target. Reject private, link-local and
+// special-use addresses at connection time, without a second DNS lookup.
+const excluded = new BlockList()
+for (const [base, bits] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
+  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24],
+  ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24],
+  ['203.0.113.0', 24], ['224.0.0.0', 3],
+] as const) excluded.addSubnet(base, bits)
+const publicV6 = new BlockList()
+publicV6.addSubnet('2000::', 3, 'ipv6')
+for (const [base, bits] of [
+  ['2001::', 23], ['2001:db8::', 32], ['2002::', 16], ['3fff::', 20],
+] as const) excluded.addSubnet(base, bits, 'ipv6')
+
+const publicLookup: LookupFunction = (host, options, callback) => {
+  lookup(host, { all: true }, (err, addresses) => {
+    if (err) return callback(err, '')
+    const routes = addresses.filter(({ address, family }) => family === 4 ? !excluded.check(address) :
+      family === 6 && publicV6.check(address, 'ipv6') && !excluded.check(address, 'ipv6'))
+    if (!routes.length) return callback(new Error('NO_PUBLIC_ROUTE'), '')
+    if (options.all) return callback(null, routes)
+    callback(null, routes[0].address, routes[0].family)
+  })
+}
+
+// Node's HTTPS client does not follow redirects. Do not inherit cookies,
+// credentials, application headers, an agent or an existing connection.
+const probe: Probe = (url, signal) => new Promise(resolve => {
+  const req = https.get(url, {
+    agent: false, signal, lookup: publicLookup, rejectUnauthorized: true,
+    headers: { 'Cache-Control': 'no-store' },
+  }, response => {
+    // A proxy may change framing. Require a complete, empty denial and
+    // discard any unexpected response at the first byte.
+    response.once('end', () => resolve(response.complete && response.statusCode === 404))
+    response.once('close', () => resolve(false))
+    response.once('error', () => resolve(false))
+    response.once('data', () => { resolve(false); response.destroy() })
+  })
+  req.once('error', () => resolve(false))
+})
+
+export class TunnelHealth {
+  readonly #site?: string
+  readonly #abort = new AbortController()
+  #pending?: { path: string, observed: boolean }
+  #request?: Promise<void>
+  #passed = false
+  #checkedAt = -Infinity
+
+  constructor(config: Pick<Config, 'bridge' | 'tunnel'>, private readonly send: Probe = probe) {
+    const site = connectorOrigin(config)
+    if (!site) return
+    const host = new URL(site).hostname
+    // IP literals bypass Node's lookup hook. A public TLS name is required.
+    if (isIP(host) || host.startsWith('[') || !host.includes('.') ||
+        /\.(?:local|localhost|internal|home\.arpa)\.?$/.test(host)) return
+    this.#site = site
+  }
+
+  get online() {
+    return this.#passed && !this.#abort.signal.aborted && performance.now() - this.#checkedAt < 60_000
+  }
+
+  // Called only on the raw rejection path. An ordinary public 404 does not
+  // establish that the request reached this instance, even on the right domain.
+  observe(path: string | undefined) {
+    if (this.#pending && this.#pending.path === path) this.#pending.observed = true
+  }
+
+  async check(manual = false) {
+    if (!this.#site || this.#abort.signal.aborted) return
+    if (this.#request) return this.#request
+    if (performance.now() - this.#checkedAt < (manual ? 10_000 : 30_000)) return
+    const path = '/mcp/' + randomBytes(32).toString('hex')
+    const attempt = this.#pending = { path, observed: false }
+    const signal = AbortSignal.any([this.#abort.signal, AbortSignal.timeout(6_000)])
+    this.#request = this.send(new URL(path, this.#site), signal)
+      .catch(() => false)
+      .then(ok => { this.#passed = ok && attempt.observed && !signal.aborted })
+      .finally(() => {
+        this.#checkedAt = performance.now()
+        this.#pending = undefined
+        this.#request = undefined
+      })
+    return this.#request
+  }
+
+  close() { this.#abort.abort() }
+}

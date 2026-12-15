@@ -5,19 +5,29 @@ import { basename, delimiter, relative, resolve } from 'node:path';
 import picomatch from 'picomatch';
 import type { Executor } from '../sandbox/executor.js';
 import { sha256 } from '../sandbox/redactor.js';
+import { runnerProgram } from '../sandbox/runner.js';
+import { usesWorktreeCheck, worktreeCommand, type ReadChanges } from './worktree-check.js';
 
 export function fail(code: string): never {
   throw Object.assign(new Error(code), { code });
 }
 
+// Caller-only checks share the frozen command and input set. They do not
+// become part of the developer's executable verification suite.
+function allChecks({ verify_presets, upstream_presets = [] }: Executor['workspace']['gatekeeper']) {
+  return [...verify_presets, ...upstream_presets];
+}
+
 function required({ workspace }: Executor) {
   const { gatekeeper, trusted, enabled, presets } = workspace;
-  const names = gatekeeper.verify_presets;
-  if (enabled === false || !trusted || !gatekeeper.enabled || !names.length ||
+  const names = allChecks(gatekeeper);
+  if (enabled === false || !trusted || !gatekeeper.enabled || !gatekeeper.verify_presets.length ||
       names.length !== new Set(names).size) fail('VERIFICATION_UNAVAILABLE');
   return names.map((name, index) => {
     const rule = presets[name];
-    if (!Object.hasOwn(presets, name) || !rule.usage.includes('verify') ||
+    const upstream = index >= gatekeeper.verify_presets.length;
+    if (!Object.hasOwn(presets, name) || !rule.usage.includes(upstream ? 'manual' : 'verify') ||
+        (upstream && (rule.targets || rule.usage.includes('quick'))) ||
         rule.depends_on?.some(dep => !names.slice(0, index).includes(dep))) {
       fail('VERIFICATION_UNAVAILABLE');
     }
@@ -61,9 +71,23 @@ async function executable(cmd: string, cwd: string) {
 export async function freeze(executor: Executor) {
   const { workspace, guard } = executor;
   const rules = required(executor);
+  const names = allChecks(workspace.gatekeeper);
   const cwd = await guard.read('.');
   const tree = await stat(cwd, { bigint: true });
-  const commands = await Promise.all(rules.map(rule => executable(rule.cmd, cwd)));
+  const commands = await Promise.all(rules.map(async (rule, index) => {
+    if (rule.cmd === worktreeCommand) {
+      if (!usesWorktreeCheck(workspace)) fail('VERIFICATION_UNAVAILABLE');
+      return [rule.cmd, 'integrity-v1'];
+    }
+    if (rule.cmd !== 'gemux:assert') {
+      const backend = executor.scriptRunner(names[index]);
+      if (!backend) return executable(rule.cmd, cwd);
+      const program = await runnerProgram(guard, rule.cmd);
+      return [backend, program.cached, ...await executable(program.path, cwd)];
+    }
+    if (!executor.hostCheck) fail('VERIFICATION_UNAVAILABLE');
+    return [rule.cmd, executor.hostCheck.identity];
+  }));
   const files = [];
   // Package runners use the local manifest as executable configuration.
   if (rules.some(rule => /^(?:npm|pnpm|yarn)$/.test(basename(rule.cmd)))) {
@@ -83,13 +107,23 @@ export async function freeze(executor: Executor) {
 
 const generated = new Set(['node_modules', 'coverage', 'dist', 'target', '.cache', '.venv', '__pycache__']);
 
-export async function version(executor: Executor, frozen?: string, globs?: string[]) {
+export async function version(executor: Executor, frozen?: string, globs?: string[], changes?: ReadChanges) {
   const { guard, workspace } = executor;
-  const inputs = workspace.gatekeeper.verify_presets.map(name => workspace.presets[name]?.inputs);
+  const inputs = allChecks(workspace.gatekeeper).map(name => workspace.presets[name]?.inputs);
   const patterns = globs ?? inputs.flatMap(group => group ?? []);
   const match = picomatch(patterns, { dot: true, nonegate: true, noext: true });
   const useDefaults = !globs && (!inputs.length || inputs.some(group => !group?.length));
   const digest = createHash('sha256').update(frozen ?? '');
+  if (usesWorktreeCheck(workspace)) {
+    if (!changes) fail('VERIFICATION_UNAVAILABLE');
+    for (const { path, before, after } of await changes()) {
+      digest.update(JSON.stringify([path, before === null ? null : sha256(before), sha256(after)]));
+    }
+    if (!globs && !workspace.gatekeeper.upstream_presets?.length) {
+      if (frozen !== undefined && await freeze(executor) !== frozen) fail('VERIFICATION_CHANGED');
+      return digest.digest('hex');
+    }
+  }
   async function walk(directory: string, prefix: string) {
     const children = await readdir(directory, { withFileTypes: true });
     for (const item of children.sort((a, b) => a.name < b.name ? -1 : 1)) {

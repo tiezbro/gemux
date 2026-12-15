@@ -86,7 +86,7 @@ async function fixture(t: TestContext, state: { login?: boolean; interrupted?: b
     })
   }
   const ready = (count: number) => vi.waitFor(() => expect(calls).toHaveLength(count), { timeout: 3000, interval: 15 })
-  return { start, client, ready, daemon, actors, values, calls, chats, sent }
+  return { start, client, ready, daemon, actors, values, calls, chats, sent, pi }
 }
 
 test('one endpoint isolates two host worktrees even when both executor tickets are valid', async t => {
@@ -113,11 +113,11 @@ test('one endpoint isolates two host worktrees even when both executor tickets a
   expect((await fetch(daemon.southUrl, { method: 'POST', headers: { fixture: calls[0].channel } })).status).toBe(401)
 })
 
-test('only the host approves an attachment, sends it once, and binds High to verified Chat', async t => {
+test('only the host approves an attachment and sends it once using the requested Task model', async t => {
   const { actors, daemon, sent, calls, ready, client, values } = await fixture(t)
   const args = {
     delegation_id: 'attachment', prompt: 'read the attachment', attachments: ['same.txt'],
-    web: { thinking: 'high' as const },
+    web: { model: 'hydrogen' as const },
   }
   await expect(daemon.engine.north(actors[0], 'delegate_turn', args))
     .rejects.toMatchObject({ code: 'ATTACHMENT_FORBIDDEN' })
@@ -125,7 +125,9 @@ test('only the host approves an attachment, sends it once, and binds High to ver
   const actor = { ...actors[0], approved_attachments: ['same.txt'] }
   const pending = daemon.engine.north(actor, 'delegate_turn', args)
   await ready(1)
-  expect(sent[0]).toMatchObject({ mode: 'chat', model: 'neon', thinking: 'high', appMention: '@gemux' })
+  expect(sent[0]).toMatchObject({ mode: 'task', model: 'hydrogen', appMention: '@gemux' })
+  expect(sent[0]).not.toHaveProperty('thinking')
+  expect(sent[0]).not.toHaveProperty('allow_chat_fallback')
   expect(sent[0].attachments?.[0].buffer.toString()).toBe(values[0])
   const call = await client(0)
   await call('claim_turn')
@@ -134,14 +136,15 @@ test('only the host approves an attachment, sends it once, and binds High to ver
 })
 
 test('authenticated archive drains the page, unarchive waits until the next delegation to reopen', async t => {
-  const { daemon, start, ready, actors, client, chats } = await fixture(t)
+  const { daemon, start, ready, actors, client, chats, pi } = await fixture(t)
   const first = start(0, 'archivable')
   await ready(1)
   const one = await client(0)
   await one('claim_turn')
   const chat = [...chats.values()][0]
   await expect(daemon.engine.setArchived(actors[1], 'archivable', true)).rejects.toMatchObject({ code: 'FORBIDDEN' })
-  await daemon.engine.setArchived(actors[0], 'archivable', true)
+  await expect(pi.setArchived(actors[1], 'archivable', true)).rejects.toMatchObject({code:'FORBIDDEN'})
+  await pi.setArchived(actors[0], 'archivable', true)
   expect(chats.size).toBe(1)
   await one('submit_turn', 0, { action: 'deliver', operation_id: 'first', body: 'ready' })
   expect(await first).toMatchObject({ status: 'completed' })
@@ -149,7 +152,7 @@ test('authenticated archive drains the page, unarchive waits until the next dele
   await expect(daemon.engine.north(actors[0], 'delegate_turn', { prompt: 'new', delegation_id: 'too-early' }))
     .rejects.toMatchObject({ code: 'PAGE_ARCHIVED' })
   await expect(daemon.engine.north(actors[0], "reset_session", { operation_id: "reset" })).rejects.toMatchObject({ code: "PAGE_ARCHIVED" })
-  await daemon.engine.setArchived(actors[0], 'archivable', false)
+  await pi.setArchived(actors[0], 'archivable', false)
   expect(chats.size).toBe(0)
   const second = start(0, 'restored')
   await ready(2)

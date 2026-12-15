@@ -1,5 +1,7 @@
 import type { EgoSend } from './ego.js'
 import type { ResolvedWebPreferences } from './preferences.js'
+import type { Workspace } from '../config/schema.js'
+import type { BoundCheck } from '../gatekeeper/host-check.js'
 
 /** Ephemeral credentials are delivered to exactly one executor. Never log this object. */
 export interface Wake {
@@ -26,6 +28,10 @@ export interface TurnDispatcher {
   archive?(binding: string): Promise<void>
   unarchive?(binding: string): Promise<void>
   readonly capacity?: number
+  readonly nativeDelivery?: boolean
+  verification?(workspace: Workspace): BoundCheck | null | undefined
+  /** A native wake is usable only after its exact target and sent message have been confirmed. */
+  nativeCall?(wake: Wake, tool: string, args: Record<string, unknown>, invoke: () => Promise<unknown>): Promise<unknown>
   resolveExecutor?(request: Request): Promise<string | undefined>
   stop?(wake: Wake): Promise<void> | void
   probeStage?(key: {

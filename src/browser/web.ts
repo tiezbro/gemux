@@ -1,6 +1,6 @@
 import { problem } from '../config/schema.js'
 import type { TurnDispatcher, Wake, WebContext } from './dispatcher.js'
-import { resolveWebPreferences, selectWebPreferences, type WebOption } from './preferences.js'
+import { isTaskOption, resolveWebPreferences, selectWebPreferences, type WebOption } from './preferences.js'
 import type { EgoSend } from './ego.js'
 import type { BrowserPages, PageDriver, PageLease } from './pages.js'
 
@@ -10,9 +10,9 @@ type Observation = 'active' | 'stopped' | 'unknown'
 
 /**
  * Supplied by a trusted execution channel, never by a model or a web page.
- * arm registers the exclusive page before send. identify must authenticate
+ * Optional adapter for authenticated transports. Native Task uses the confirmed
+ * dispatch and the task ticket. For explicit adapters, identify authenticates
  * this individual incoming request independently of its arguments and timing.
- * A native connector without that evidence cannot implement this interface.
  */
 export interface PageSource {
   arm(stage: Readonly<Stage>, signal: AbortSignal): Promise<void>
@@ -45,9 +45,10 @@ export class WebDispatcher implements TurnDispatcher {
   constructor(
     private readonly pool: BrowserPages,
     private readonly driver: WebDriver,
-    private readonly source: PageSource,
+    private readonly source?: PageSource,
   ) {}
 
+  get nativeDelivery() { return !this.source }
   get capacity() { return this.pool.capacity }
   archive(binding: string) { return this.pool.archive(binding) }
   unarchive(binding: string) { return this.pool.unarchive(binding) }
@@ -60,7 +61,7 @@ export class WebDispatcher implements TurnDispatcher {
       if (flight.clicked) throw problem('SEND_UNCONFIRMED')
       const code = (error as { code?: string })?.code
       const known = ['PAGE_LOGIN', 'PAGE_APPROVAL', 'PAGE_DRAFT', 'PAGE_CAPACITY', 'PAGE_PENDING',
-        'PAGE_NOT_READY', 'PAGE_MISMATCH', 'PAGE_ARCHIVED', 'MODEL_UNAVAILABLE', 'ATTACHMENT_CHANGED',
+        'PAGE_NOT_READY', 'PAGE_MISMATCH', 'PAGE_ARCHIVED', 'INVALID_WEB_PREFERENCES', 'MODEL_UNAVAILABLE', 'ATTACHMENT_CHANGED',
         'ATTACHMENT_TOO_LARGE', 'ATTACHMENT_FORBIDDEN', 'CONFIG_REVOKED', 'ROUTE_CHANGED']
       throw problem(code && known.includes(code) ? code : 'WEB_UNAVAILABLE')
     })
@@ -68,21 +69,22 @@ export class WebDispatcher implements TurnDispatcher {
 
   private async send(flight: Flight, stage_id: string, context?: WebContext) {
     const { wake, control: { signal } } = flight
+    const request = context ? context.preferences : resolveWebPreferences()
+    if (!isTaskOption(request)) throw problem('INVALID_WEB_PREFERENCES')
     const page = flight.page = await this.pool.acquire(wake)
     signal.throwIfAborted()
     const stage = flight.stage = Object.freeze({ stage_id, pageId: page.pageId })
-    const request = context?.preferences ?? resolveWebPreferences()
     const selected = this.driver.available
-      ? selectWebPreferences(request, await this.driver.available(page.pageId), 'before_send', !page.chatId)
+      ? selectWebPreferences(request, await this.driver.available(page.pageId), 'before_send')
       : request
     await context?.authorize()
-    await this.source.arm(stage, signal)
+    await this.source?.arm(stage, signal)
     signal.throwIfAborted()
     const attachments = await context?.attachments?.()
     signal.throwIfAborted()
     const chat = await this.driver.send(page.pageId, {
       turn_id: wake.turn_id, appMention: context?.appMention ?? '@gemux', signal,
-      mode: selected.mode, model: selected.model, thinking: selected.thinking, attachments,
+      mode: selected.mode, model: selected.model, attachments,
       checkAuthorization: context?.authorize,
       beforeSend: async () => {
         signal.throwIfAborted()
@@ -100,7 +102,7 @@ export class WebDispatcher implements TurnDispatcher {
 
   /** Never look at the request body, its turn_id, or the last active tab. */
   async resolveExecutor(request: Request) {
-    const proof = await this.source.identify(request)
+    const proof = await this.source?.identify(request)
     if (!proof) return
     const flight = this.live.get(proof.stage_id)
     if (!flight?.clicked || flight.stage?.pageId !== proof.pageId ||
@@ -109,6 +111,16 @@ export class WebDispatcher implements TurnDispatcher {
     if (!flight.confirmed) await flight.sent
     if (this.live.get(proof.stage_id) === flight && flight.confirmed && proof.chatId === flight.confirmed &&
         !flight.control.signal.aborted && Date.now() < flight.wake.deadline) return flight.wake.executor
+  }
+
+  async nativeCall(wake: Wake, tool: string, _args: Record<string, unknown>, invoke: () => Promise<unknown>) {
+    const flight = this.live.get(wake.stage_id ?? '')
+    if (!flight?.clicked || flight.wake !== wake || this.source) throw problem('FORBIDDEN')
+    if (!flight.confirmed) await flight.sent
+    if (!flight.confirmed || flight.control.signal.aborted || Date.now() >= wake.deadline) throw problem('FORBIDDEN')
+    const value = await invoke()
+    if (flight.control.signal.aborted && tool !== 'submit_turn') throw problem('FORBIDDEN')
+    return value
   }
 
   private retire(wake: Wake) {
@@ -122,7 +134,7 @@ export class WebDispatcher implements TurnDispatcher {
   async finish(wake: Wake) {
     const flight = this.retire(wake)
     if (!flight) return
-    if (flight.stage) await this.source.revoke(flight.stage)
+    if (flight.stage) await this.source?.revoke(flight.stage)
     await flight.page?.release()
   }
 
@@ -133,9 +145,9 @@ export class WebDispatcher implements TurnDispatcher {
     // rejected send promise are not independent stop acknowledgements.
     await flight.sent?.catch(() => undefined)
     const { stage, page } = flight
-    if (stage) await this.source.revoke(stage)
+    if (stage) await this.source?.revoke(stage)
     if (flight.clicked && page) await this.driver.stop(page.pageId).catch(() => {})
-    const evidence = stage ? await this.source.probe(stage) : 'stopped'
+    const evidence = stage && this.source ? await this.source.probe(stage) : 'stopped'
     if (evidence === 'stopped') await page?.release()
     this.revoked.set(wake, evidence)
   }
@@ -145,6 +157,6 @@ export class WebDispatcher implements TurnDispatcher {
   }
 
   async probeStage(key: Parameters<NonNullable<PageSource['probeStage']>>[0]): Promise<Observation> {
-    return this.source.probeStage?.(key) ?? 'unknown'
+    return this.source?.probeStage?.(key) ?? 'unknown'
   }
 }

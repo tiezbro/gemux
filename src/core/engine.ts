@@ -6,6 +6,8 @@ import { readAttachments } from '../browser/attachments.js'
 import type { ConfigManager } from '../config/manager.js'
 import type { Mode } from '../config/schema.js'
 import { southInputs, type Actor, type NorthInputs, type SouthInputs, type ToolHost } from '../mcp/contracts.js'
+import { probeRunner } from '../sandbox/runner.js'
+import { usesWorktreeCheck, worktreeCommand } from '../gatekeeper/worktree-check.js'
 import { Patcher, type JournalOwner, type Snapshot } from '../sandbox/patcher.js'
 import { PathGuard } from '../sandbox/path-guard.js'
 import { consistent, readBatch } from '../sandbox/read-source.js'
@@ -29,6 +31,8 @@ type Row = Delegation<JobData>
 type Ledger = Store<JobData, TurnData>
 
 export interface JobData {
+  agent?: string
+  branch?: string
   owner: Wake['role'] | 'upstream'
   next_action: NextAction
   identity: string
@@ -48,7 +52,7 @@ export interface JobData {
   question_id?: string
   pause_version?: string
   handoff?: {
-    reason: string; fault: boolean; version?: string; conflicts?: string[]
+    reason: string; fault: boolean; version?: string; conflicts?: string[]; pending_acceptance?: string[]
     files_changed?: string[]; plan?: Progress['plan']; applied?: string[]; completed?: string[]
   }
   result?: Record<string, unknown>
@@ -61,6 +65,7 @@ export interface TurnData {
   binding_id: string
   executor_hash: string
   requires_receipt?: boolean
+  native_delivery?: boolean
   claimed?: boolean
 }
 
@@ -144,6 +149,13 @@ export class Engine implements ToolHost {
     })
   }
 
+  private observedClaim = false
+  get primaryLinked() { return this.observedClaim }
+
+  private get webEnabled() {
+    return !!(this.options.dispatcher?.nativeCall || this.options.dispatcher?.resolveExecutor)
+  }
+
   private save(job: Job, data: Partial<JobData>, status?: DelegationState) {
     job.row = this.store.updateDelegation(job.id, job.row.version, {
       status, data: { ...job.row.data, ...data },
@@ -205,8 +217,17 @@ export class Engine implements ToolHost {
       if (this.closed || row.data.scope) throw fault('FORBIDDEN')
       const binding = this.store.current(row.data.identity)
       if (binding?.binding_id !== row.binding_id) throw fault('FORBIDDEN')
-      if (archived) await dispatcher.archive!(row.binding_id)
-      else await dispatcher.unarchive!(row.binding_id)
+      if (!archived) return dispatcher.unarchive!(row.binding_id)
+      await dispatcher.archive!(row.binding_id)
+      // Also drain completed, single-use review pages left by a previous
+      // host. Restoring a session must never restore these review bindings.
+      for (const turn of this.store.turns(row.delegation_id)) {
+        const key = turn.data.binding_id
+        if (turn.role !== 'reviewer' || !turn.revoked || turn.status !== 'done' ||
+            !turn.data.native_delivery || !key || key === row.binding_id) continue
+        const page = this.store.pages.load(key)
+        if (page?.chatId && !page.pending && !page.archived) await dispatcher.archive!(key)
+      }
     })
   }
 
@@ -229,7 +250,7 @@ export class Engine implements ToolHost {
     actor: Actor, name: N, args: NorthInputs[N], signal?: AbortSignal,
   ): Promise<unknown> {
     if (this.closed || signal?.aborted) throw fault('CANCELLED')
-    if (this.options.dispatcher?.resolveExecutor &&
+    if (this.webEnabled &&
         this.options.config.current.upstream_agents.find(a => a.id === actor.agent)?.type === 'mock') {
       throw fault('ROUTE_DENIED')
     }
@@ -263,10 +284,33 @@ export class Engine implements ToolHost {
     if (name !== 'delegate_turn') throw fault('UNSUPPORTED')
     const input = args as Request
     checkRequest(input)
-    if (input.web && !this.options.dispatcher?.resolveExecutor) throw fault('UNSUPPORTED')
+    if (input.web && !this.webEnabled) throw fault('UNSUPPORTED')
     if (input.action && input.action !== 'start') {
       if (!input.delegation_id || (actor.delegation_id && actor.delegation_id !== input.delegation_id)) {
         throw fault('INVALID_REQUEST')
+      }
+      if (input.action === 'reject_conflict') return this.rejectConflict(actor, input.delegation_id, input)
+      if (input.action === 'takeover') {
+        const { tool, args } = input
+        if (!tool || !Object.hasOwn(southInputs, tool) || !args || Object.hasOwn(args, 'turn_id')) throw fault('INVALID_REQUEST')
+        const result = await this.takeover(actor, input.delegation_id, tool as keyof SouthInputs, args, signal)
+        return { delegation_id: input.delegation_id, takeover_result: result }
+      }
+      if (input.action === 'acknowledge') {
+        const id = input.delegation_id
+        const original = this.owned(actor, id, false, input)
+        await this.checkRoute(actor, original)
+        return this.store.transaction(() => {
+          const row = this.owned(actor, id, false, input)
+          const delivery = row.data.delivery
+          if (row.status !== 'completed' || !delivery || input.receipt_sha256 !== delivery.sha256) throw fault('FORBIDDEN')
+          verifyReceipt(delivery)
+          if (delivery.host_received && (!input.displayed || delivery.displayed)) return snapshot(row)
+          const updated = { ...delivery, host_received: true, displayed: delivery.displayed || !!input.displayed }
+          const saved = this.store.updateDelegation(id, row.version, {data:{...row.data, delivery: updated}})
+          this.store.audit({ delegation_id: id, kind: 'host_receipt', data: { displayed: updated.displayed } })
+          return snapshot(saved)
+        })
       }
       if (input.action === 'resume') {
         return (await this.ordered(() => this.resume(actor, input, signal))).answer
@@ -274,7 +318,7 @@ export class Engine implements ToolHost {
       if (!input.operation_id) throw fault('INVALID_REQUEST')
     } else if (!input.prompt?.trim()) throw fault('INVALID_REQUEST')
     if (input.attachments?.length) {
-      if (!this.options.dispatcher?.resolveExecutor) throw fault('UNSUPPORTED')
+      if (!this.webEnabled) throw fault('UNSUPPORTED')
       if (!input.attachments.every(file => actor.approved_attachments?.includes(file))) throw fault('ATTACHMENT_FORBIDDEN')
     }
     const request = this.clean(undefined, input)
@@ -310,7 +354,7 @@ export class Engine implements ToolHost {
   private async retryUnsent(actor: Actor, row: Row, signal?: AbortSignal) {
     const { delegation_id: id, data } = row
     const last = this.store.turns(id).at(-1)
-    if (!this.options.dispatcher?.resolveExecutor || !last?.revoked || last.data.claimed ||
+    if (!this.webEnabled || !last?.revoked || last.data.claimed ||
         !this.store.events(id).some(e => e.stage_id === last.stage_id && e.kind === 'web_unsent') ||
         this.store.pages.load(row.binding_id)?.pending) throw fault('RECOVERY_REQUIRED')
     this.checkSession(data.identity)
@@ -471,6 +515,7 @@ export class Engine implements ToolHost {
       throw fault('FORBIDDEN')
     }
     const id = actor.delegation_id ?? request.delegation_id ?? randomUUID()
+    if (actor.cwd && !actor.disabled && actor.caller) await this.options.config.refreshFor(actor.agent, actor.cwd)
     const route = await resolveRoute(this.options.config, actor, { ...request, delegation_id: id })
     try {
       if (this.closed || signal?.aborted) throw fault('CANCELLED')
@@ -486,7 +531,8 @@ export class Engine implements ToolHost {
       if (mode !== 'readonly' && [...this.jobs.values()].some(holder =>
         holder.actor.agent === actor.agent && holder.row.writer && holder.row.tree_id === tree_id &&
         holder.actor.requires?.includes(id))) throw fault('WAIT_CYCLE')
-      if (request.verify_presets?.some(key => !route.workspace.presets[key]?.usage.includes('verify'))) {
+      if (request.verify_presets?.some(key => !route.workspace.presets[key]?.usage.includes('verify') ||
+          route.workspace.gatekeeper.upstream_presets?.includes(key))) {
         throw fault('CONFIG_FORBIDDEN')
       }
       if (scope?.source_delegation_id) {
@@ -497,8 +543,9 @@ export class Engine implements ToolHost {
       }
       const sessionKey = scope ? signature(['review', identity, id]) : identity
       this.checkSession(identity)
-      const web = this.options.dispatcher.resolveExecutor
-        ? resolveWebPreferences(request.web, actor.session_web, route.lease.agent.web,
+      const web = this.webEnabled
+        ? resolveWebPreferences(request.web, actor.session_web, this.options.config.current.session_preferences?.[identity]?.web,
+            route.lease.agent.web,
             route.workspace.web, this.options.config.current.egolite.web)
         : undefined
       const row = this.store.transaction(() => {
@@ -514,6 +561,7 @@ export class Engine implements ToolHost {
           delegation_id: id, binding_id, caller, signature: original,
           data: {
             authority: this.authority(actor), progress: { plan: request.plan },
+            agent: actor.agent, branch: route.branch && sanitize(route.branch, this.options.config.current),
             owner: scope ? 'reviewer' : 'developer', next_action: 'none',
             identity, session, workspace, mode, request, scope, web,
           },
@@ -603,6 +651,10 @@ export class Engine implements ToolHost {
       return false
     }
     if (!await this.satisfied(job)) throw fault('VERSION_CHANGED')
+    if (turn.pendingChecks().length) {
+      await this.handoff(job, 'ACCEPTANCE_REQUIRED', false)
+      return true
+    }
     const result = {
       reason: 'ALREADY_SATISFIED', body: 'The requested versions were already present. Fixed checks passed.',
       source: 'facts', files_changed: [], version: verification.version,
@@ -645,11 +697,13 @@ export class Engine implements ToolHost {
       : job.row.binding_id
     const { turn_id, record } = this.store.transaction(() => {
       this.save(job, { deadline, pause_version: undefined }, 'active')
-      return this.store.issueTurn({
+      const issued = this.store.issueTurn({
         delegation_id, role, expires_at: deadline, data: {
-          binding_id, executor_hash: sha256(executor), requires_receipt: data.web ? true : undefined,
+          binding_id, executor_hash: sha256(executor), native_delivery: this.options.dispatcher?.nativeDelivery, requires_receipt: data.web ? true : undefined,
         },
       })
+      this.store.audit({ delegation_id, stage_id: issued.record.stage_id, kind: 'stage_started' })
+      return issued
     })
     job.ticket = record
     const wake = Object.freeze({ delegation_id, binding_id, turn_id, role, deadline, executor, stage_id: record.stage_id })
@@ -658,7 +712,7 @@ export class Engine implements ToolHost {
     // A dispatcher may itself wait for the entire turn. Never await it under a job lock.
     const failed = (error: unknown) => {
       if (job.wake === wake) {
-        void this.stop(job, this.options.dispatcher?.resolveExecutor ? reason(error) : 'DISPATCH_FAILED')
+        void this.stop(job, this.webEnabled ? reason(error) : 'DISPATCH_FAILED')
       }
     }
     try {
@@ -739,19 +793,25 @@ export class Engine implements ToolHost {
     const { request } = data
     const { gatekeeper } = workspace
     const verify_presets = [...new Set([...gatekeeper.verify_presets, ...(request.verify_presets ?? [])])]
-    // A working directory is not an OS isolation boundary. Until a real
-    // confined runner is registered, only synthetic fixtures can run scripts.
+    // Real scripts require the scoped platform runner. Registered host
+    // assertions can verify data without enabling arbitrary project scripts.
     const { agent } = job.route.lease
-    const confined = agent.type === 'mock' && !this.options.dispatcher?.resolveExecutor
+    const confined = agent.type === 'mock' && !this.webEnabled
+    const policy = { ...workspace, gatekeeper: { ...gatekeeper, verify_presets } }
+    const check = this.options.dispatcher?.verification?.(policy)
+    const runner = !confined && check === undefined && policy.trusted && role !== 'reviewer' && data.mode !== 'readonly'
+      && Object.values(policy.presets).some(preset => preset.cmd !== worktreeCommand) && policy.gatekeeper.verify_presets.every(name =>
+        policy.presets[name]?.cmd !== 'gemux:assert') ? await probeRunner(policy, this.options.protected_paths) : undefined
     const ctx: TurnContext = {
       execution: {
-        active: confined && agent.modes.includes('exec') && job.actor.modes?.includes('exec') !== false,
-        verify: confined,
+        active: (confined || !!runner?.available) && agent.modes.includes('exec') && job.actor.modes?.includes('exec') !== false,
+        verify: confined || !!check || !!runner?.available || usesWorktreeCheck(policy), check: check ?? undefined, runner,
       },
       delegation_id, journal: this.journal(job.row), stage_id: job.ticket?.stage_id,
-      ...job.target, role, findings: data.correction && role !== 'reviewer' ? data.review?.findings : undefined,
+      ...job.target, role, findings: data.correction && role !== 'reviewer' &&
+        !(role === 'upstream' && data.progress.pending_acceptance?.length) ? data.review?.findings : undefined,
       mode: role === 'reviewer' ? 'readonly' : data.mode,
-      workspace: { ...workspace, gatekeeper: { ...gatekeeper, verify_presets } },
+      workspace: policy,
       prompt: request.prompt!, deadline: data.deadline!,
       protected_paths: this.options.protected_paths,
       context_files: role === 'reviewer' ? undefined : request.context_files, constraints: request.constraints,
@@ -760,9 +820,15 @@ export class Engine implements ToolHost {
       signal: AbortSignal.any([job.control.signal, this.shutdown.signal]), progress: structuredClone(role === 'reviewer' ? data.review_progress ?? {} : data.progress),
       authorize: action => this.authorize(job, action),
       status: status => this.updateTicket(job, status),
-      save: progress => this.save(job, role === 'reviewer'
-        ? { review_progress: this.clean(job, progress) }
-        : { progress: this.clean(job, progress) }),
+      save: progress => {
+        const clean = this.clean(job, progress)
+        if (role === 'reviewer') return this.save(job, { review_progress: clean })
+        const { handoff } = job.row.data
+        if (role === 'upstream' && handoff && gatekeeper.upstream_presets?.length) {
+          return this.save(job, { progress: clean, handoff: { ...handoff, pending_acceptance: clean.pending_acceptance } })
+        }
+        this.save(job, { progress: clean })
+      },
       record: snapshot => {
         const prior = this.store.snapshots(delegation_id).find(item => item.snapshot_id === snapshot.snapshot_id)
         this.store.saveSnapshot({ ...snapshot, stage_id: prior ? prior.stage_id : job.ticket?.stage_id })
@@ -780,6 +846,17 @@ export class Engine implements ToolHost {
     const result = job.serial.then(run)
     job.serial = result.then(() => {}, () => {})
     return result
+  }
+
+  /** The ticket selects an existing immutable dispatch, never a path supplied by the model. */
+  async nativeSouth<N extends keyof SouthInputs>(name: N, input: SouthInputs[N], signal: AbortSignal) {
+    const ticket = this.store.turn(input.turn_id)
+    const wake = ticket && this.jobs.get(ticket.delegation_id)?.wake
+    const dispatcher = this.options.dispatcher
+    if (!wake || wake.stage_id !== ticket?.stage_id || !dispatcher?.nativeCall) throw fault('FORBIDDEN')
+    const response = await dispatcher.nativeCall(wake, name, input, () => this.south(wake.executor, name, input, signal))
+    if (name === 'claim_turn') this.observedClaim = true
+    return response
   }
 
   async south<N extends keyof SouthInputs>(
@@ -800,7 +877,7 @@ export class Engine implements ToolHost {
   }
 
   async takeover<N extends keyof SouthInputs>(
-    actor: Actor, id: string, name: N, args: Omit<SouthInputs[N], 'turn_id'>,
+    actor: Actor, id: string, name: N, args: Omit<SouthInputs[N], 'turn_id'>, signal?: AbortSignal,
   ): Promise<unknown> {
     const row = this.owned(actor, id)
     const job = this.jobs.get(id)
@@ -810,10 +887,18 @@ export class Engine implements ToolHost {
     if (!parsed.success) throw fault('INVALID_REQUEST')
     const input = parsed.data as SouthInputs[N]
     if ('action' in input && input.action !== 'plan' && input.action !== 'verify') throw fault('INVALID_PHASE')
-    return this.serial(job, () => {
-      if (job.row.data.owner !== 'upstream' || job.row.status !== 'waiting') throw fault('INVALID_PHASE')
-      return this.invoke(job, name, input)
-    })
+    const cancel = () => { void this.stop(job, 'CANCELLED') }
+    if (signal?.aborted) { cancel(); throw fault('CANCELLED') }
+    signal?.addEventListener('abort', cancel, { once:true })
+    try {
+      return await this.serial(job, () => {
+        if (signal?.aborted || job.control.signal.aborted) throw fault('CANCELLED')
+        if (job.row.data.owner !== 'upstream' || job.row.status !== 'waiting') throw fault('INVALID_PHASE')
+        return this.invoke(job, name, input)
+      })
+    } finally {
+      signal?.removeEventListener('abort', cancel)
+    }
   }
 
   private async invoke<N extends keyof SouthInputs>(
@@ -830,7 +915,9 @@ export class Engine implements ToolHost {
       requireIndependent(job.row.data.progress, conflicts, input)
     }
     if (correction && owner !== 'reviewer' && next_action !== 'review_required') {
-      if (name === 'rollback_turn' || name === 'scoped_exec' ||
+      const postCheck = owner === 'upstream' && job.row.data.progress.verification?.accepted &&
+        'preset' in input && turn.pendingChecks().includes(input.preset)
+      if (name === 'rollback_turn' || (name === 'scoped_exec' && !postCheck) ||
           ('edits' in input && input.edits.some(edit => !correction.paths.includes(edit.path)))) {
         throw fault('REPAIR_SCOPE')
       }
@@ -918,6 +1005,7 @@ export class Engine implements ToolHost {
   }
 
   private async complete(job: Job, turn: Turn, result: Record<string, unknown>, delivery: Receipt) {
+    if (turn.pendingChecks().length) throw fault('ACCEPTANCE_REQUIRED')
     if (result.reason === 'ALREADY_SATISFIED' && !await this.satisfied(job)) throw fault('VERSION_CHANGED')
     if (job.row.data.mode !== 'readonly') {
       if (await turn.version() !== result.version) throw fault('VERSION_CHANGED')
@@ -1026,10 +1114,10 @@ export class Engine implements ToolHost {
     const version = await job.turn?.version()
     const conflicts = await conflictPaths(this.guard(job), this.store.snapshots(job.id) as Snapshot[])
     const files_changed = conflicts.length ? undefined : (await job.turn?.changes())?.map(file => file.path)
-    const { plan, applied, completed } = job.row.data.progress
+    const { plan, applied, completed, pending_acceptance } = job.row.data.progress
     this.save(job, {
       owner: 'upstream', next_action: 'handoff_required',
-      handoff: { reason: cause, fault: failed, version, conflicts, files_changed, plan, applied, completed },
+      handoff: { reason: cause, fault: failed, version, conflicts, files_changed, plan, applied, completed, pending_acceptance },
     }, 'waiting')
     job.turn = undefined
     this.pause(job)
@@ -1041,7 +1129,9 @@ export class Engine implements ToolHost {
     if (!wake) return
     // A late stop or probe must not grant another writer. During shutdown
     // allow a synchronous acknowledgement, but keep no indefinite network wait.
-    const remaining = this.closed ? 0 : Math.min(wake.deadline - Date.now(), 2147483647)
+    // The grant is already revoked. Allow bounded read-only cleanup even
+    // when the business deadline itself was the reason for stopping.
+    const remaining = this.closed ? 0 : Math.max(1000, Math.min(wake.deadline - Date.now(), 2147483647))
     let expire!: () => void
     const timeout = new Promise<never>((_, reject) => { expire = () => reject(fault('STOP_UNCONFIRMED')) })
     const timer = setTimeout(expire, Math.max(remaining, 0))
@@ -1052,7 +1142,7 @@ export class Engine implements ToolHost {
         await Promise.race([dispatcher.finish(wake), timeout])
       } else {
         await Promise.race([dispatcher?.stop?.(wake), timeout])
-        if (!dispatcher?.probe || Date.now() >= wake.deadline ||
+        if (!dispatcher?.probe ||
             await Promise.race([dispatcher.probe(wake), timeout]) !== 'stopped') throw fault('STOP_UNCONFIRMED')
       }
       const stage_id = this.store.turns(job.id).at(-1)?.stage_id
@@ -1076,6 +1166,31 @@ export class Engine implements ToolHost {
     if (this.store.turn(job.wake!.turn_id)) this.updateTicket(job, status)
     this.store.revokeTurn(job.ticket.stage_id)
     job.ticket = undefined
+  }
+
+  /** End only this caller's blocked handoff. An old checkpoint cannot prove a current conflict. */
+  private async rejectConflict(actor: Actor, id: string, input: Request) {
+    const prior = this.owned(actor, id, false, input)
+    await this.checkRoute(actor, prior)
+    const job = this.jobs.get(id)
+    const closedConflict = (row: Row) => row.status === 'cancelled' && row.data.error?.code === 'HANDOFF_CONFLICT'
+    if (!job) {
+      const row = this.owned(actor, id, false, input)
+      if (closedConflict(row)) return snapshot(row)
+      throw fault('INVALID_PHASE')
+    }
+    return this.serial(job, async () => {
+      const row = this.owned(actor, id, false, input)
+      if (closedConflict(row)) return snapshot(row)
+      if (job.stopping || job.wake || job.ticket || row.status !== 'waiting' ||
+          row.data.owner !== 'upstream' || row.data.next_action !== 'handoff_required' ||
+          !row.data.handoff?.conflicts?.length || row.data.delivery) throw fault('INVALID_PHASE')
+      await this.authorize(job, 'read')
+      const paths = await conflictPaths(this.guard(job), this.store.snapshots(id) as Snapshot[])
+      if (job.stopping || !paths.some(path => row.data.handoff!.conflicts!.includes(path))) throw fault('INVALID_PHASE')
+      await this.settle(job, 'HANDOFF_CONFLICT', 'cancelled')
+      return snapshot(this.store.delegation(id)!)
+    })
   }
 
   async cancel(actor: Actor, id: string) {
@@ -1149,7 +1264,11 @@ export class Engine implements ToolHost {
         this.pause(job)
         return
       }
-      if (code === 'DISPATCH_FAILED' && !this.closed) {
+      // A configured bridge can retire an unsent wake before a browser connects.
+      // The stop receipt above is still mandatory. A pending send cannot transfer.
+      const unclaimed = (code === 'NOT_CONNECTED' || code === 'NO_NATIVE_CLAIM') && job.ticket?.data.native_delivery &&
+        !job.ticket.data.claimed && !this.store.pages.load(job.ticket.data.binding_id)?.pending
+      if ((code === 'DISPATCH_FAILED' || unclaimed) && !this.closed) {
         job.control = new AbortController()
         job.ticket = undefined
         job.stopping = undefined
@@ -1167,7 +1286,7 @@ export class Engine implements ToolHost {
 
   /** A cancelled or failed task can own committed changes. Mark its journal
    * closed only after a confirmed stop and before releasing the reservation. */
-  private async settle(job: Job, code: string) {
+  private async settle(job: Job, code: string, status: 'failed' | 'cancelled' = code === 'CANCELLED' ? 'cancelled' : 'failed') {
     if (job.row.writer && this.store.snapshots(job.id).length) {
       if (this.store.pending().some(op => op.delegation_id === job.id) ||
           job.row.data.progress.verification?.cleanup_confirmed === false) {
@@ -1185,7 +1304,7 @@ export class Engine implements ToolHost {
         }
       }
     }
-    this.end(job, code === 'CANCELLED' ? 'cancelled' : 'failed', code)
+    this.end(job, status, code)
   }
 
   private end(job: Job, status: DelegationState, code?: string) {
@@ -1197,6 +1316,7 @@ export class Engine implements ToolHost {
         next_action: status === 'recovering' ? 'reconcile' : 'none',
       }, status)
     })
+    if (status !== 'recovering') this.store.audit({ delegation_id: job.id, kind: 'finished', data: { status } })
     if (job.row.writer && status !== 'recovering') this.store.releaseWriter(job.id)
     job.wake = undefined
     job.route.lease.close()

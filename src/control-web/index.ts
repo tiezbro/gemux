@@ -1,0 +1,16 @@
+import { createConsoleApi, publicStatus, type ConsoleOptions } from '../control/console.js'
+import { openConsole } from './server.js'
+import { localConnector, type ClipboardWriter } from './connector.js'
+
+export { checkLocalConsole, isConsolePath } from './guard.js'
+export type WebConsole = Awaited<ReturnType<typeof startConsole>>
+
+export function startConsole(options: ConsoleOptions & { stateDir: string; writeClipboard?: ClipboardWriter }) {
+  return openConsole({
+    stateDir: options.stateDir,
+    lan: options.config.current.console,
+    status: () => publicStatus(options),
+    connector: localConnector(options.config, options.writeClipboard),
+    api: createConsoleApi(options),
+  })
+}

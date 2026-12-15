@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto'
 import { lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import type { BrowserContext, Page } from 'playwright-core'
-import { problem } from '../config/schema.js'
+import { appMention as mentionSchema, problem } from '../config/schema.js'
 import type { PageDriver, PageInspection } from './pages.js'
-import type { WebOption } from './preferences.js'
+import { isTaskOption, sendSelectors, type WebOption } from './preferences.js'
 
 export interface EgoOptions {
   profile: string
@@ -13,22 +13,21 @@ export interface EgoOptions {
   /**
    * CSS selectors for the account, editor, appOption, appChip, send button,
    * sent user messages, blocked, active, attachment chips and uploading state.
-   * Selected states use modeTask/modelNeon/thinkingHigh etc. A chooseTask
+   * Selected states use modeTask and modelNeon etc. A chooseTask
    * action may be preceded by modeMenu. Only a complete visible tuple like
-   * availableChatNeonHigh can advertise an unselected combination. Optional
+   * availableTaskNeon can advertise an unselected combination. Optional
    * login and approval markers identify explicit prompts, not generic errors.
+   * When configured, sentAppChip must match exactly one chip inside the
+   * latest outgoing message, independently of the editor's selected chip.
    */
   selectors: Record<string, string>
   headless?: boolean
   timeoutMs?: number
 }
 
-export interface EgoSend {
+export interface EgoSend extends WebOption {
   turn_id: string
   appMention: string
-  mode: 'task' | 'chat'
-  model: 'neon' | 'auto' | 'hydrogen' | 'carbon'
-  thinking?: 'high'
   attachments?: readonly { name: string; mimeType: string; buffer: Buffer }[]
   beforeSend(): Promise<void>
   /** Recheck the live scope after browser waits, independently of marking the pending send. */
@@ -53,12 +52,18 @@ async function privateProfile({ profile, account }: EgoOptions) {
   return realpath(profile)
 }
 
+interface SentWake {
+  ticket: string
+  text: string
+  mention: string
+}
+
 interface Tab {
   page: Page
   chatId?: string
   busy?: boolean
   pending?: boolean
-  last?: string
+  last?: SentWake
   cancelled?: boolean
 }
 
@@ -66,7 +71,7 @@ interface Check {
   selectors: Record<string, string>
   account: string
   chatId?: string
-  last?: string
+  last?: SentWake
   action: 'inspect' | 'options' | 'probe' | 'stop' | 'compose' | 'prepared' | 'submit' | 'receipt'
   intent?: { mention: string; text: string; selected: string[]; files: string[] }
 }
@@ -105,11 +110,25 @@ function observe({ selectors, account, chatId, last, action, intent }: Check) {
     return result('deleted')
   }
   const messages = pick('sent')
-  const ours = last && text(messages.at(-1)).includes(last)
+  function received(wake: SentWake) {
+    const latest = messages.at(-1)
+    if (!latest || messages.filter(m => text(m).includes(wake.ticket)).length !== 1) return false
+    const sent = text(latest).replace(/\u00a0/g, ' ')
+    const expected = wake.mention + ' ' + wake.text
+    // Gemini renders the application's display name with or without the
+    // leading @. In both forms the entire name and wake must be present.
+    if (!selectors.sentAppChip) return sent === expected || '@' + sent === expected
+    const chips = pick('sentAppChip').filter(chip => latest.contains(chip))
+    if (chips.length !== 1) return false
+    const name = text(chips[0])
+    return (name === wake.mention || '@' + name === wake.mention) && sent === name + ' ' + wake.text
+  }
+  const ours = last && received(last)
   if (action === 'compose' || action === 'prepared' || action === 'submit') {
+    const ticket = intent?.text.match(/turn_[0-9a-f]{32}/)?.[0]
     if (!intent || !editor || active || pick('uploading').length ||
         intent.selected.some(key => !one(key)) ||
-        (intent.text && messages.some(m => text(m).includes(intent.text)))) return result('blocked')
+        (ticket && messages.some(m => text(m).includes(ticket)))) return result('blocked')
     const labels = pick('attachment').map(el => text(el))
     const chip = text(one('appChip'))
     if ((chip !== intent.mention && '@' + chip !== intent.mention) || labels.length !== intent.files.length ||
@@ -133,21 +152,15 @@ function observe({ selectors, account, chatId, last, action, intent }: Check) {
   if (active && !ours) return result('blocked')
   if (action === 'options' && !active) {
     const title = (s: string) => s[0].toUpperCase() + s.slice(1)
-    const modes = ['task', 'chat'] as const
     const models = ['neon', 'auto', 'hydrogen', 'carbon'] as const
-    const selectedModes = modes.filter(m => one('mode' + title(m)))
+    const task = one('modeTask')
     const selectedModels = models.filter(m => one('model' + title(m)))
     // A visible control must identify the entire tuple. Mere presence of separate
     // mode/model choices says nothing about which combinations are available.
-    for (const mode of modes) for (const model of models) {
-      const selected = selectedModes.length === 1 && selectedModes[0] === mode &&
-        selectedModels.length === 1 && selectedModels[0] === model
-      const key = 'available' + title(mode) + title(model)
-      const enabled = (id: string) => one(id)?.matches(':disabled,[aria-disabled=true]') === false
-      if (selected || enabled(key)) available.push({ mode, model })
-      if (mode === 'chat' && model === 'neon' && ((selected && one('thinkingHigh')) || enabled(key + 'High'))) {
-        available.push({ mode, model, thinking: 'high' })
-      }
+    for (const model of models) {
+      const selected = task && selectedModels.length === 1 && selectedModels[0] === model
+      const option = one('availableTask' + title(model))
+      if (selected || option?.matches(':disabled,[aria-disabled=true]') === false) available.push({ mode: 'task', model })
     }
   }
   if (action === 'stop' && active && ours) one('stop')?.click()
@@ -157,8 +170,19 @@ function observe({ selectors, account, chatId, last, action, intent }: Check) {
 export class EgoDriver implements PageDriver {
   private readonly tabs = new Map<string, Tab>()
   private closing?: Promise<void>
+  private readonly startupPage?: Page
 
-  private constructor(private context: BrowserContext, private config: EgoOptions) {}
+  private constructor(private context: BrowserContext, private config: EgoOptions) {
+    const pages = context.pages()
+    if (pages.length === 1 && pages[0].url() === 'about:blank') this.startupPage = pages[0]
+  }
+
+  /** Only the managed empty Chromium startup window is dispensable. */
+  get idle() {
+    if (this.closing || this.tabs.size) return false
+    const pages = this.context.pages()
+    return pages.length === 0 || pages.length === 1 && pages[0] === this.startupPage && pages[0].url() === 'about:blank'
+  }
 
   static async launch(config: EgoOptions): Promise<EgoDriver> {
     if (!isAbsolute(config.executablePath) || !config.account.trim() || config.account !== config.account.trim() ||
@@ -236,23 +260,21 @@ export class EgoDriver implements PageDriver {
 
   async send(pageId: string, request: EgoSend): Promise<string> {
     const tab = this.tabs.get(pageId)
-    const { turn_id, appMention, mode, model, thinking, signal, beforeSend } = request
+    const { turn_id, appMention, mode, model, signal, beforeSend } = request
+    if (!isTaskOption({ mode, model }) ||
+        'thinking' in request || 'allow_chat_fallback' in request) throw problem('BROWSER_CONFIG')
     const { selectors: s } = this.config
     const files = request.attachments ?? []
     const selected = [
-      ['mode', mode], ['model', model], ...(thinking ? [['thinking', thinking]] : []),
-    ].map(([kind, value]) => ({ kind, name: value[0]?.toUpperCase() + value.slice(1) }))
-    const keys = ['account', 'editor', 'appOption', 'appChip', 'send', 'sent', 'blocked', 'active',
-      'attachment', 'uploading', ...selected.map(({ kind, name }) => kind + name)]
-    if (files.length) keys.push('fileInput')
-    if (!/^turn_[0-9a-f]{32}$/.test(turn_id) || !/^@[A-Za-z0-9_.-]{1,64}$/.test(appMention) ||
-        !['task', 'chat'].includes(mode) || !['neon', 'auto', 'hydrogen', 'carbon'].includes(model) ||
-        (thinking !== undefined && (thinking !== 'high' || mode !== 'chat' || model !== 'neon')) ||
+      { kind: 'mode', name: 'Task' }, { kind: 'model', name: model[0].toUpperCase() + model.slice(1) },
+    ]
+    const keys = sendSelectors(selected.map(({ kind, name }) => kind + name), files.length > 0)
+    if (!/^turn_[0-9a-f]{32}$/.test(turn_id) || !mentionSchema.safeParse(appMention).success ||
         keys.some(key => !s[key]?.trim()) || files.some(file => !Buffer.isBuffer(file.buffer) ||
           !/^[^/\\\x00-\x1f]{1,255}$/.test(file.name) || file.name.startsWith('.')) ||
         new Set(files.map(file => file.name)).size !== files.length) throw problem('BROWSER_CONFIG')
     if (!tab || tab.page.isClosed() || this.closing) throw problem('PAGE_CLOSED')
-    if (tab.pending || tab.busy || turn_id === tab.last) throw problem('PAGE_PENDING')
+    if (tab.pending || tab.busy || turn_id === tab.last?.ticket) throw problem('PAGE_PENDING')
     tab.busy = true
     tab.cancelled = false
     const guard = () => {
@@ -284,7 +306,10 @@ export class EgoDriver implements PageDriver {
       guard()
       const editor = page.locator(s.editor)
       await editor.fill(appMention)
-      await page.locator(s.appOption).click()
+      // The validated name contains no other regexp metacharacters. A strict
+      // locator refuses duplicate matching menu choices before ticket entry.
+      const display = appMention.slice(1).replaceAll('.', '\\.')
+      await page.locator(s.appOption, { hasText: new RegExp('^\\s*@?' + display + '\\s*$', 'i') }).click()
       await page.locator(s.appChip).waitFor({ state: 'visible' })
       await editor.press('End')
       const blank = { ...intent, text: '', files: [] }
@@ -315,21 +340,23 @@ export class EgoDriver implements PageDriver {
       await authorize()
       // Verify identity, chat, model, chip, exact draft and attachments in the same DOM task as the single click.
       if ((await this.observe(tab, 'submit', intent)).status !== 'ready') throw problem('PAGE_NOT_READY')
+      // Wait for rendering only. Never bind based on a ticket substring or on
+      // a URL change. The complete outgoing message is checked below.
       const ready = await page.waitForFunction(({ sent, turn }) => {
         const route = /^\/(?:u\/\d+\/)?app\/([a-zA-Z0-9_-]{1,128})\/?$/.exec(location.pathname)
         if (location.origin !== 'https://gemini.google.com' || !route) return false
-        const latest = Array.from(document.querySelectorAll<HTMLElement>(sent)).filter(el =>
-          el.getClientRects().length && getComputedStyle(el).visibility === 'visible').at(-1)
-        return latest?.textContent?.includes(turn) && route[1]
+        const rendered = Array.from(document.querySelectorAll<HTMLElement>(sent)).some(el =>
+          el.getClientRects().length && getComputedStyle(el).visibility === 'visible' && el.textContent?.includes(turn))
+        return rendered && route[1]
       }, { sent: s.sent, turn: turn_id })
-      const chatId = await ready.jsonValue()
-      await ready.dispose()
+      const chatId = await ready.jsonValue().finally(() => ready.dispose())
       if (!chatId || (tab.chatId && tab.chatId !== chatId)) throw problem('PAGE_MISMATCH')
-      tab.chatId = chatId
-      tab.last = turn_id
-      const confirmed = await this.observe(tab, 'receipt')
+      const last = { ticket: turn_id, text: intent.text, mention: appMention }
+      const confirmed = await this.observe({ ...tab, chatId, last }, 'receipt')
       if (confirmed.activity === 'unknown' && confirmed.status !== 'ready') throw problem('PAGE_MISMATCH')
       guard()
+      tab.chatId = chatId
+      tab.last = last
       tab.pending = false
       return chatId
     } catch {

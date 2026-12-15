@@ -1,8 +1,10 @@
 import { unwatchFile, watch, watchFile } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { basename, dirname, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { load, save, type ConfigOptions, type EditPath, type EditValue, type Snapshot } from './file.js'
-import { leaseFor } from './lease.js'
+import { load, save, backups, candidate, commit, type ConfigOptions, type EditPath, type EditValue, type SettingChange, type Snapshot } from './file.js'
+import { leaseFor, type HostWorkspace } from './lease.js'
+import { needsDiscovery } from './discovery.js'
 export type { ConfigLease } from './lease.js'
 import { problem, type Config, type Mode } from './schema.js'
 
@@ -21,6 +23,17 @@ function changed(before: Record<string, unknown>, next: Record<string, unknown>)
 
 function agents(config: Config) {
   return Object.fromEntries(config.upstream_agents.map(agent => [agent.id, agent]))
+}
+
+export function needsRestart(before: Config, next: Config) {
+  // The built-in driver has no network debugging listener. Old files may still name a port.
+  const { web: _old, cdp_port: _oldPort, ...running } = before.egolite
+  const { web: _new, cdp_port: _newPort, ...requested } = next.egolite
+  return before.server.public_host !== next.server.public_host ||
+    before.server.public_port !== next.server.public_port ||
+    !isDeepStrictEqual(before.console, next.console) ||
+    !isDeepStrictEqual(before.bridge, next.bridge) ||
+    !isDeepStrictEqual(before.tunnel, next.tunnel) || !isDeepStrictEqual(running, requested)
 }
 
 export class ConfigManager {
@@ -49,17 +62,34 @@ export class ConfigManager {
   }
 
   get current() { return this.#current }
+  get configured() { return this.#snapshot.config }
+  get configPath() { return this.#path }
+  get stateDir() { return this.#options.stateDir }
+  get envFile() { return this.#options.envFile }
+  get revision() {
+    return createHash('sha256').update(this.#snapshot.source).update('\0')
+      .update(JSON.stringify(this.configured)).digest('hex')
+  }
+  explicit(path: EditPath) { return this.#snapshot.document.hasIn(path) }
+  backups() { return backups(this.#path) }
   get paused() { return this.#error !== undefined }
   get pendingRestart() { return this.#current !== this.#snapshot.config }
 
   lease(
     agentId: string, workspaceId: string, mode: Mode, directory?: string, delegation: 'manual' | 'auto' = 'manual',
+    host?: HostWorkspace,
   ) {
     if (this.#closed) throw problem('CONFIG_CLOSED')
-    return leaseFor(this, this.#leases, agentId, workspaceId, mode, directory, delegation)
+    return leaseFor(this, this.#leases, agentId, workspaceId, mode, directory, delegation, host)
   }
 
   async discover() { return this.#snapshot.candidates }
+
+  async refreshFor(agentId: string, cwd: string) {
+    if (await needsDiscovery(this.current, agentId, cwd, this.#options.stateDir) && !await this.reload()) {
+      throw problem('CONFIG_PAUSED')
+    }
+  }
 
   subscribe(listener: (event: ConfigEvent) => void) {
     this.#listeners.add(listener)
@@ -89,11 +119,11 @@ export class ConfigManager {
     this.#snapshot = snapshot
     // Only an actual restart can replace a listener or launch configuration.
     const { web: _currentPreference, ...running } = before.egolite
-    const { web, ...requested } = next.egolite
-    if (public_host !== next.server.public_host || public_port !== next.server.public_port ||
-        !isDeepStrictEqual(before.tunnel, next.tunnel) || !isDeepStrictEqual(running, requested)) {
+    const { web } = next.egolite
+    if (needsRestart(before, next)) {
       this.#current = Object.freeze({
-        ...next, tunnel: before.tunnel, egolite: Object.freeze({ ...running, ...(web && { web }) }),
+        ...next, console: before.console, bridge: before.bridge, tunnel: before.tunnel,
+        egolite: Object.freeze({ ...running, ...(web && { web }) }),
         server: Object.freeze({ ...next.server, public_host, public_port }),
       })
     } else {
@@ -124,6 +154,25 @@ export class ConfigManager {
       const { backup, next } = await save(this.#path, this.#options, this.#snapshot, key, value)
       this.#apply(next)
       return backup
+    })
+  }
+
+  change<T>(revision: string, input: SettingChange[] | string, preview: boolean,
+    inspect: (before: Config, next: Config, source: { before: unknown, next: unknown }) => T) {
+    return this.#serial(async () => {
+      if (revision !== this.revision) throw problem('CONFIG_CONFLICT')
+      const next = await candidate(this.#path, this.#options, this.#snapshot, input)
+      // An explicit override can equal its inherited value. Keep source presence
+      // available to the inspector without returning raw YAML to the caller.
+      const changes = inspect(this.configured, next.config, {
+        before: this.#snapshot.document.toJS(), next: next.document.toJS(),
+      })
+      const pendingRestart = needsRestart(this.current, next.config)
+      if (!preview && next.source !== this.#snapshot.source) {
+        await commit(this.#path, this.#snapshot, next)
+        this.#apply(next)
+      }
+      return { changes, pendingRestart }
     })
   }
 

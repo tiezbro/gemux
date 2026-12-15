@@ -120,5 +120,5 @@ export async function fixture(t: TestContext, review: 'off' | 'advisory' | 'requ
     return (verification as { version: string }).version
   }
   const checks = () => readFile(join(dir, 'checks'), 'utf8')
-  return { engine, store, calls, stopped, unconfirmed, disconnect, delegate, next, south, takeover, edit, develop, read, write, checks }
+  return { engine, config, file, store, calls, stopped, unconfirmed, disconnect, delegate, next, south, takeover, edit, develop, read, write, checks }
 }

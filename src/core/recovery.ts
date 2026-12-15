@@ -154,7 +154,7 @@ export async function resumeInterrupted(ctx: Recovery): Promise<RestartAction> {
   const hold = { action: 'reconcile' } as const
   if (ctx.signal?.aborted) return hold
   const pending = store.pending().filter(op => op.delegation_id === delegation_id)
-  const events = store.events(delegation_id)
+  let events = store.events(delegation_id)
   const last = store.turns(delegation_id).at(-1)
   if (data.error?.code === 'SEND_UNCONFIRMED' || data.error?.code === 'PAGE_PENDING' ||
       (last && store.pages.load(last.data.binding_id)?.pending)) return hold
@@ -188,7 +188,19 @@ export async function resumeInterrupted(ctx: Recovery): Promise<RestartAction> {
     }
     return { action: 'queue' }
   }
-  if (!data.deadline || data.deadline <= Date.now()) return hold
+  // Native effects are confined to this daemon. Opening the exclusive store
+  // revoked its old tickets. A pending journal, ambiguous send or unconfirmed
+  // process must still be reconciled and never grants another writer.
+  const drainedNative = last?.data.native_delivery && last.revoked && !pending.length
+  if (drainedNative && !stopped(events, last.stage_id)) {
+    const entry = { delegation_id, stage_id:last.stage_id, kind:'stopped', data:{ retired_on_restart:true } }
+    store.audit(entry)
+    events = store.events(delegation_id)
+  }
+  if (!data.deadline || data.deadline <= Date.now()) {
+    return data.deadline && !pending.length && last?.revoked && stopped(events,last.stage_id)
+      ? { action:'fail', reply:{code:'TIMEOUT'} } : hold
+  }
   await ctx.authorize('read')
   if (!last || !last.revoked) return hold
   const upstream = data.owner === 'upstream'

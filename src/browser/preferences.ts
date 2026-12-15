@@ -1,60 +1,72 @@
 import { z } from 'zod'
 
-export const webPreferences = z.strictObject({
-  mode: z.enum(['task', 'chat']).optional(),
-  model: z.enum(['neon', 'auto', 'hydrogen', 'carbon']).optional(),
-  thinking: z.enum(['high', 'default']).optional(),
-  allow_chat_fallback: z.boolean().optional(),
+const taskOption = z.strictObject({
+  mode: z.literal('task'),
+  model: z.enum(['neon', 'auto', 'hydrogen', 'carbon']),
 })
+export const webPreferences = taskOption.partial()
 
 export type WebPreferences = z.infer<typeof webPreferences>
-export type WebOption = Required<Pick<WebPreferences, 'mode' | 'model'>> & { thinking?: 'high' }
-export type ResolvedWebPreferences = WebOption & { allow_chat_fallback: boolean }
+export type WebOption = z.infer<typeof taskOption>
+export type ResolvedWebPreferences = WebOption
+
+export const isTaskOption = (value: unknown): value is WebOption => taskOption.safeParse(value).success
+
+export function sendSelectors(selected: string[], attachment: boolean) {
+  return ['account', 'editor', 'appOption', 'appChip', 'send', 'sent', 'blocked', 'active',
+    'attachment', 'uploading', ...selected, ...(attachment ? ['fileInput'] : [])]
+}
+
+const browserSelectors = new Set([
+  ...sendSelectors([], true), 'login', 'approval', 'sentAppChip', 'deleted', 'stop', 'stopped',
+  'modeMenu', 'modeTask', 'chooseTask', 'modelMenu',
+])
+for (const model of ['Neon', 'Auto', 'Carbon', 'Hydrogen']) {
+  browserSelectors.add('model' + model)
+  browserSelectors.add('choose' + model)
+  browserSelectors.add('availableTask' + model)
+}
+
+export function validBrowserSelectors(selectors: Record<string, string>) {
+  return Object.entries(selectors).every(([key, selector]) => browserSelectors.has(key) && selector.trim())
+}
+
+/** A login page can be inspected with fewer selectors than dispatch requires. */
+export function defaultSendConfigured(selectors: Record<string, string>, web?: WebPreferences) {
+  try {
+    const { mode, model } = resolveWebPreferences(web)
+    const title = (s: string) => s[0].toUpperCase() + s.slice(1)
+    const selected = ['mode' + title(mode), 'model' + title(model)]
+    return sendSelectors(selected, false).every(key => !!selectors[key]?.trim())
+  } catch {
+    return false
+  }
+}
 
 function reject(code: string): never {
   throw Object.assign(new Error(code), { code })
 }
 
-/** Highest priority first. A supplied false or default shadows lower levels. */
+/** Validate every layer, including those shadowed by a per-request override. */
 export function resolveWebPreferences(...layers: (WebPreferences | undefined)[]): ResolvedWebPreferences {
-  const selected: WebPreferences = {}
+  let model: WebOption['model'] | undefined
   for (const layer of layers) {
     if (layer === undefined) continue
     const parsed = webPreferences.safeParse(layer)
     if (!parsed.success) reject('INVALID_WEB_PREFERENCES')
-    selected.mode ??= parsed.data.mode
-    selected.model ??= parsed.data.model
-    selected.thinking ??= parsed.data.thinking
-    selected.allow_chat_fallback ??= parsed.data.allow_chat_fallback
+    model ??= parsed.data.model
   }
-  const { mode = 'task', model = 'neon', allow_chat_fallback = false } = selected
-  if (selected.thinking === 'high') {
-    if (model !== 'neon') reject('INVALID_WEB_PREFERENCES')
-    return { mode: 'chat', model, thinking: 'high', allow_chat_fallback }
-  }
-  return { mode, model, allow_chat_fallback }
+  return { mode: 'task', model: model ?? 'neon' }
 }
 
-/** Available tuples must be verified for this account and page before sending. */
+/** Auto is a selectable model. A missing selection always stops before send. */
 export function selectWebPreferences(
   request: ResolvedWebPreferences,
   available: readonly WebOption[],
   phase: 'before_send' | 'sent' | 'unknown',
-  canPreserveContext = false,
 ): ResolvedWebPreferences {
   if (phase !== 'before_send') reject('SEND_UNCONFIRMED')
-  const has = (option: WebOption) => available.some(item =>
-    item.mode === option.mode && item.model === option.model && item.thinking === option.thinking)
-  if (request.thinking === 'high' && (request.mode !== 'chat' || request.model !== 'neon')) {
-    reject('INVALID_WEB_PREFERENCES')
-  }
-  if (has(request)) return request
-  if (request.thinking === 'high') reject('MODEL_UNAVAILABLE')
-  const fallback = { ...request, model: 'auto' as const }
-  if (has(fallback)) return fallback
-  if (request.mode === 'task' && request.allow_chat_fallback === true && canPreserveContext === true) {
-    const chat = { ...fallback, mode: 'chat' as const }
-    if (has(chat)) return chat
-  }
-  reject('MODEL_UNAVAILABLE')
+  if (!isTaskOption(request)) reject('INVALID_WEB_PREFERENCES')
+  if (!available.some(item => isTaskOption(item) && item.model === request.model)) reject('MODEL_UNAVAILABLE')
+  return request
 }

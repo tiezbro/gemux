@@ -1,11 +1,12 @@
-import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, open, readFile, realpath, rename, stat, unlink } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { lstat, mkdir, open, readFile, readdir, realpath, rename, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { constants } from 'node:fs'
 import { parse as parseEnv } from 'dotenv'
-import { isScalar, parseDocument, visit } from 'yaml'
+import { isScalar, parseDocument, visit, type Document } from 'yaml'
 import { inside } from './paths.js'
+import { validBrowserSelectors } from '../browser/preferences.js'
 import { discover } from './discovery.js'
 import { parseConfig, problem, type Config } from './schema.js'
 
@@ -112,6 +113,8 @@ async function validate(path: string, options: ConfigOptions, source: string) {
   }
   const { expanded, resolved } = expand(data, options.env ?? process.env, file)
   const config = parseConfig(expanded)
+  if (config.egolite.launch === 'attach') throw problem('UNSAFE_ATTACH')
+  if (!validBrowserSelectors(config.egolite.selectors)) throw problem('INVALID_CONFIG')
   await checkRoots(config, dirname(path))
   const state = options.stateDir === undefined ? undefined : await statePath(options.stateDir)
     .catch(() => { throw problem('UNSAFE_STATE_DIRECTORY') })
@@ -145,6 +148,7 @@ export async function load(path: string, options: ConfigOptions) {
 
 export type EditPath = readonly (string | number)[]
 export type EditValue = string | boolean | number
+export type SettingChange = { path: EditPath; value: EditValue | string[] | null }
 
 function replaceScalar({ document, source, resolved }: Snapshot, key: EditPath, value: EditValue) {
   const node = document.getIn(key, true)
@@ -175,7 +179,7 @@ async function writeNew(path: string, source: string) {
   }
 }
 
-function comments({ document }: Snapshot) {
+function comments({ document }: {document: Document}) {
   const records = [document.commentBefore, document.comment]
   visit(document, { Node(_, node) { records.push(node.commentBefore ?? null, node.comment ?? null) } })
   return records
@@ -184,22 +188,96 @@ function comments({ document }: Snapshot) {
 export async function save(
   path: string, options: ConfigOptions, before: Snapshot, key: EditPath, value: EditValue,
 ) {
-  async function checkVersion() {
-    if (await readSource(path) !== before.source) throw problem('CONFIG_CONFLICT')
-  }
-  await checkVersion()
+  if (await readSource(path) !== before.source) throw problem('CONFIG_CONFLICT')
   const source = replaceScalar(before, key, value)
   const next = await validate(path, options, source)
   const expected = before.document.clone()
   expected.setIn(key, value)
   if (!isDeepStrictEqual(expected.toJS(), next.document.toJS()) ||
       !isDeepStrictEqual(comments(before), comments(next))) throw problem('UNSUPPORTED_EDIT')
+  return commit(path, before, next)
+}
+
+function checksum(source: string) {
+  return createHash('sha256').update(source).digest('hex')
+}
+
+const backupId = /^\d{13}-[a-f0-9-]{36}-[a-f0-9]{64}$/
+
+export async function backups(path: string) {
+  const directory = join(dirname(path), '.gemux')
+  const info = await lstat(directory).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  if (!info) return []
+  if (!info.isDirectory()) throw problem('INVALID_BACKUP_DIRECTORY')
+  const start = basename(path) + '.'
+  return (await readdir(directory, { withFileTypes: true }))
+    .filter(f => f.isFile() && f.name.startsWith(start) && f.name.endsWith('.bak'))
+    .map(f => f.name.slice(start.length, -4)).filter(id => backupId.test(id))
+    .sort().reverse().slice(0, 50).map(id => ({ id, time: Number(id.slice(0, 13)) }))
+}
+
+async function restore(path: string, id: string) {
+  if (!backupId.test(id) || !(await backups(path)).some(row => row.id === id)) throw problem('NOT_FOUND')
+  const original = await readSource(join(dirname(path), '.gemux', basename(path) + '.' + id + '.bak'))
+  if (!id.endsWith('-' + checksum(original))) throw problem('BACKUP_CHANGED')
+  return original
+}
+
+function rewrite(before: Snapshot, changes: SettingChange[]) {
+  const draft = before.document.clone()
+  for (const { path, value } of changes) {
+    const old = draft.getIn(path, true)
+    if (JSON.stringify(old)?.includes('${') || JSON.stringify(value).includes('${')) throw problem('UNSUPPORTED_EDIT')
+    if (value === null) {
+      if (old !== undefined) draft.deleteIn(path)
+    } else if (Array.isArray(value)) {
+      const node = draft.createNode(value)
+      if (old && typeof old === 'object' && 'comment' in old) {
+        node.comment = old.comment as string
+      }
+      draft.setIn(path, node)
+    } else {
+      draft.setIn(path, value)
+    }
+  }
+  if (isDeepStrictEqual(before.document.toJS(), draft.toJS())) return before.source
+  // A removed override can own a comment. Preserve it as a trailing note.
+  const commentList = (document: Document) => comments({ document })
+    .filter((item): item is string => !!item).flatMap(s => s.split('\n'))
+  const remaining = commentList(draft)
+  for (const item of commentList(before.document)) {
+    const index = remaining.indexOf(item)
+    if (index === -1) draft.comment = [draft.comment, item].filter(Boolean).join('\n')
+    else remaining.splice(index, 1)
+  }
+  const source = draft.toString({ lineWidth: 0 })
+  return before.source.includes('\r\n') ? source.replace(/\n/g, '\r\n') : source
+}
+
+export async function candidate(
+  path: string, options: ConfigOptions, before: Snapshot, input: SettingChange[] | string,
+) {
+  if (await readSource(path) !== before.source) throw problem('CONFIG_CONFLICT')
+  const actual = await validate(path, options, before.source)
+  if (!isDeepStrictEqual(actual.config, before.config)) throw problem('CONFIG_CONFLICT')
+  const source = typeof input === 'string' ? await restore(path, input) : rewrite(before, input)
+  return validate(path, options, source)
+}
+
+export async function commit(path: string, before: Snapshot, next: Snapshot) {
+  const { source } = next
+  async function checkVersion() {
+    if (await readSource(path) !== before.source) throw problem('CONFIG_CONFLICT')
+  }
+  await checkVersion()
 
   const base = dirname(path)
   const backups = join(base, '.gemux')
   await mkdir(backups, { recursive: true, mode: 0o700 })
   if (!(await lstat(backups)).isDirectory()) throw problem('INVALID_BACKUP_DIRECTORY')
-  const stamp = Date.now() + '-' + randomUUID()
+  const stamp = Date.now() + '-' + randomUUID() + '-' + checksum(before.source)
   const backup = join(backups, basename(path) + '.' + stamp + '.bak')
   const temporary = join(base, '.gemux-' + stamp + '.tmp')
   await writeNew(backup, before.source)

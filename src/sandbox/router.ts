@@ -1,16 +1,20 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, readFile, realpath, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { dirname, join, isAbsolute, relative, resolve } from 'node:path'
 import { promisify, isDeepStrictEqual } from 'node:util'
 import { PathGuard, type GuardOptions } from './path-guard.js'
+import { worktreeCommand } from '../gatekeeper/worktree-check.js'
 import type { ConfigManager, ConfigLease } from '../config/manager.js'
-import type { Mode, Workspace } from '../config/schema.js'
+import type { HostWorkspace } from '../config/lease.js'
+import type { Agent, Config, Mode, Workspace } from '../config/schema.js'
 import { inside, narrow } from '../config/paths.js'
-import { problem } from '../config/schema.js'
+import { problem, workspaceSchema } from '../config/schema.js'
 import type { Actor } from '../mcp/contracts.js'
 
 export interface Route {
+  branch?: string
   identity: string
   tree_id: string
   caller: string
@@ -121,9 +125,16 @@ async function scoped(policy: Workspace, base: string, cwd: string, scope?: stri
   const guard = new PathGuard(base, policy)
   const checked = await guard.read(prefix || '.').catch(() => undefined)
   if (checked !== root) throw problem('ROUTE_DENIED')
-  if (!prefix) return { ...policy, root }
+  // The built-in check uses only the local patch journal, with no script
+  // entry point or working-directory-dependent executable to redirect.
+  if (!prefix || policy.presets['worktree-check']?.cmd === worktreeCommand) return { ...policy, root }
   return {
     ...policy, root,
+    // Presets authorize a working directory as well as a command. Even a
+    // package runner can select a different script after a change of cwd.
+    // Only a workspace registered at this root can supply its own checks.
+    presets: {},
+    gatekeeper: { ...policy.gatekeeper, verify_presets: [], upstream_presets: undefined },
     allowed_write_globs: narrow(policy.allowed_write_globs, prefix),
     forbidden_paths: [...policy.forbidden_paths, ...narrow(policy.forbidden_paths, prefix, true)],
     sensitive_read_allow: [
@@ -131,6 +142,101 @@ async function scoped(policy: Workspace, base: string, cwd: string, scope?: stri
       ...narrow(policy.sensitive_read_allow, prefix),
     ],
   }
+}
+
+const preference: Mode[] = ['patch', 'exec', 'readonly']
+
+function checkoutId(git: { top: string; git_id: string }) {
+  return 'host-' + hash(git.top, git.git_id).slice(0, 24)
+}
+
+function inheritedPolicy(root: string, modes: Mode[], { server }: Config): Workspace {
+  const writable = modes.includes('patch')
+  const policy = workspaceSchema.parse({
+    root, modes, default_mode: modes[0], trusted: modes.some(mode => mode !== 'readonly'),
+    allowed_write_globs: writable ? ['**'] : [],
+    review: server.review, gatekeeper: { max_self_heal_retries: server.max_self_heal_retries },
+  })
+  // The built-in checks only file integrity. Never infer an executable from
+  // the repository's name, manifests, hooks or another project's presets.
+  if (writable) {
+    policy.presets['worktree-check'] = {
+      cmd: worktreeCommand, kind: 'check', usage: ['verify'], args: [], timeout_sec: 60,
+    }
+    policy.gatekeeper.verify_presets = ['worktree-check']
+  }
+  return policy
+}
+
+interface Selection {
+  workspaceId: string
+  base: string
+  host?: HostWorkspace
+}
+
+async function fromHost(
+  manager: ConfigManager, current: Config, agent: Agent, actor: Actor, cwd: string,
+): Promise<Selection> {
+  if (!actor.session_id || !actor.modes?.length || actor.workspace !== undefined) throw problem('ROUTE_DENIED')
+  const modes = preference.filter(mode => actor.modes!.includes(mode) && agent.modes.includes(mode))
+  if (!modes.length) throw problem('ROUTE_DENIED')
+  const git = await inspectGit(cwd).catch(() => { throw problem('ROUTE_DENIED') })
+  const main = git && git.git !== git.common ? join(dirname(git.common), relative(git.top, cwd)) : undefined
+  // A checkout-local policy wins. A linked tree can inherit a policy on its
+  // physical main repository, never one from a sibling linked checkout.
+  function boundaries(config: Config) {
+    const entries = Object.entries(config.workspaces)
+    const direct = entries.filter(([, w]) => inside(w.root, cwd))
+    const matches = direct.length || !main ? direct : entries.filter(([, w]) => inside(w.root, main))
+    // A more specific project is a separate grant. Protect its canonical path
+    // even when the caller is working in an unregistered parent directory.
+    const blocked = new Set<string>()
+    for (const [, { root }] of entries) {
+      if (cwd !== root && inside(cwd, root)) blocked.add(root)
+      if (main && main !== root && inside(main, root)) blocked.add(join(cwd, relative(main, root)))
+    }
+    return { ids: matches.map(([id]) => id), forbidden: [...blocked].sort() }
+  }
+  const selection = boundaries(current)
+  if (selection.ids.length > 1) throw problem('AMBIGUOUS_WORKSPACE')
+  const [explicit] = selection.ids
+  let base = cwd
+  let workspaceId = explicit
+  let generated: Workspace | undefined
+  if (explicit) {
+    const policy = current.workspaces[explicit]
+    if (!agent.workspaces.includes(explicit)) throw problem('ROUTE_DENIED')
+    if (inside(policy.root, cwd)) base = policy.root
+    else {
+      const linked = await linkedBase(policy, cwd).catch(() => undefined)
+      if (!linked) throw problem('ROUTE_DENIED')
+      base = linked
+    }
+  } else {
+    if (!git || inside(cwd, homedir())) throw problem('ROUTE_DENIED')
+    const stateDir = manager.stateDir
+    if (stateDir) {
+      const state = await realpath(stateDir).catch(() => resolve(stateDir))
+      if (inside(cwd, state) || inside(state, cwd)) throw problem('UNSAFE_STATE_DIRECTORY')
+    }
+    workspaceId = checkoutId(git)
+    generated = inheritedPolicy(cwd, modes, current)
+  }
+  let observed = current
+  const host: HostWorkspace = (next, owner) => {
+    if (next !== observed) {
+      if (!isDeepStrictEqual(selection, boundaries(next))) return
+      observed = next
+    }
+    if (generated) {
+      if (Object.hasOwn(next.workspaces, workspaceId) || next.server.review !== current.server.review ||
+          next.server.max_self_heal_retries !== current.server.max_self_heal_retries) return
+    } else if (!owner.workspaces.includes(workspaceId)) return
+    const policy = generated ?? next.workspaces[workspaceId]
+    if (!selection.forbidden.length) return policy
+    return { ...policy, forbidden_paths: [...policy.forbidden_paths, ...selection.forbidden] }
+  }
+  return { workspaceId, base, host }
 }
 
 export async function resolveRoute(config: ConfigManager, actor: Actor, input: Target): Promise<Route> {
@@ -150,29 +256,40 @@ export async function resolveRoute(config: ConfigManager, actor: Actor, input: T
     'isolated-' + hash(actor.delegation_id ?? input.delegation_id ?? randomUUID())
   if (!session || (input.session_id !== undefined && input.session_id !== session)) throw problem('ROUTE_DENIED')
   const cwd = path === undefined ? undefined : await directory(path)
-  const candidates: { workspaceId: string; base: string }[] = []
-  for (const workspaceId of agent.workspaces) {
-    if (id && workspaceId !== id) continue
-    const workspace = current.workspaces[workspaceId]
-    if (!cwd || inside(workspace.root, cwd)) {
-      candidates.push({ workspaceId, base: workspace.root })
-    } else if (agent.trusted_roots.some(root => inside(root, cwd))) {
-      const base = await linkedBase(workspace, cwd).catch(() => undefined)
-      if (base) candidates.push({ workspaceId, base })
+  const candidates: Selection[] = []
+  if (agent.policy_source === 'host') {
+    if (!cwd) throw problem('ROUTE_DENIED')
+    candidates.push(await fromHost(config, current, agent, actor, cwd))
+  } else {
+    for (const workspaceId of agent.workspaces) {
+      if (id && workspaceId !== id) continue
+      const workspace = current.workspaces[workspaceId]
+      if (!cwd || inside(workspace.root, cwd)) {
+        candidates.push({ workspaceId, base: workspace.root })
+      } else if (agent.trusted_roots.some(root => inside(root, cwd))) {
+        const base = await linkedBase(workspace, cwd).catch(() => undefined)
+        if (base) candidates.push({ workspaceId, base })
+      }
     }
   }
   if (!candidates.length) throw problem('ROUTE_DENIED')
   if (candidates.length > 1) throw problem('AMBIGUOUS_WORKSPACE')
-  const { workspaceId, base } = candidates[0]
+  const { workspaceId, base, host } = candidates[0]
   if (input.workspace !== undefined && input.workspace !== workspaceId) throw problem('ROUTE_DENIED')
-  const configured = current.workspaces[workspaceId]
+  const configured = host ? host(current, agent) : current.workspaces[workspaceId]
+  if (!configured) throw problem('ROUTE_DENIED')
   // An external executor inherits only the current worktree and approved subdirectory.
   const policy = mock ? configured : { ...configured, extra_read_roots: [], worktree_only: true }
   const workspace = await scoped(policy, base, cwd ?? base, actor.scope)
-  const mode = input.mode ?? policy.default_mode
+  // A host supplies capabilities separately from an explicit narrower request.
+  const inherited = !mock && actor.modes && preference.find(candidate =>
+    actor.modes!.includes(candidate) && agent.modes.includes(candidate) && policy.modes.includes(candidate))
+  const mode = input.mode ?? (inherited || policy.default_mode)
   if (actor.modes && !actor.modes.includes(mode)) throw problem('ROUTE_DENIED')
   const caller = callerKey(actor, session)
   const evidence = await mapping(policy, base, workspace.root).catch(() => { throw problem('ROUTE_DENIED') })
+  if (host && !Object.hasOwn(current.workspaces, workspaceId) &&
+      (!evidence.info || checkoutId(evidence.info) !== workspaceId)) throw problem('ROUTE_CHANGED')
   const { tree_id } = evidence
   // Recovery also checks this fingerprint. Keep authorization and verification
   // rules, but normalize retention to the original M1 default for old ledgers.
@@ -181,9 +298,10 @@ export async function resolveRoute(config: ConfigManager, actor: Actor, input: T
     current.egolite.account, current.egolite.profile, current.server.app_mention]
   const identity = hash(principal, evidence, workspaceId, boundary, actor.modes, agent.modes)
   if (!isDeepStrictEqual(current, config.current)) throw problem('ROUTE_CHANGED')
-  const lease = config.lease(actor.agent, workspaceId, mode, workspace.root, trigger)
+  const lease = config.lease(actor.agent, workspaceId, mode, workspace.root, trigger, host)
   return {
     workspace, workspaceId, caller, session, tree_id, identity, mode, lease,
+    branch: evidence.info?.branch.replace(/^ref: refs\/heads\//, ''),
     async recheck() {
       lease.assertActive()
       const selected = path === undefined ? base : await directory(path).catch(() => undefined)

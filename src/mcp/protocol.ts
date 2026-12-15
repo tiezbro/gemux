@@ -13,9 +13,10 @@ import type { IncomingMessage } from 'node:http'
 import type { Config } from '../config/schema.js'
 import { publicResult, toolError } from './results.js'
 import { readFrame } from './frame.js'
-import { northInputs, southInputs, type Actor, type NorthInputs, type ToolHost } from './contracts.js'
+import { northInputs, southInputs, type Actor, type NorthInputs, type SouthInputs, type ToolHost } from './contracts.js'
 
 type Plane = 'north' | 'south'
+export type NativeCall = <N extends keyof SouthInputs>(name: N, input: SouthInputs[N], signal: AbortSignal) => Promise<unknown>
 
 const descriptions: Record<keyof typeof northInputs | keyof typeof southInputs, string> = {
   delegate_turn: 'Start one task in the authenticated worktree. Use resume, answer or finish_handoff with the original delegation_id to continue it.',
@@ -29,7 +30,7 @@ const descriptions: Record<keyof typeof northInputs | keyof typeof southInputs, 
   safe_patch: 'Apply exact edits for an approved plan step. Supply expected_sha256 for existing files or explicitly create new ones. Reread after a conflict.',
   rollback_turn: 'Restore a snapshot or the current turn without overwriting unrecognized edits. Reuse operation_id only for an identical retry.',
   scoped_exec: 'Run one permitted preset with an optional approved target. This does not replace mandatory checks.',
-  submit_turn: 'Submit a plan before editing, verify after changes, repair reported failures, then deliver the final body. Use clarify for a question or handoff for a one-way transfer. Give each action its own operation_id.',
+  submit_turn: 'Submit a plan before editing, verify after changes, repair reported failures, then deliver the final body. Use clarify for a question or handoff for a one-way transfer. After fixed checks, hand off unfinished acceptance steps in notes, one per line. Give each action its own operation_id.',
 }
 
 function tools(schemas: Record<string, z.ZodObject>) {
@@ -67,8 +68,11 @@ const catalogs = { north: tools(northInputs), south: tools(southInputs) }
 /** Each MCP session owns its SDK server, request IDs and cancellation signals. */
 export class Sessions {
   private readonly shutdown = new AbortController()
-  private readonly sessions = new Map<string, { owner: Buffer, transport: Transport }>()
-  constructor(private readonly plane: Plane, private readonly host: ToolHost, private readonly config: () => Config) {}
+  private readonly sessions = new Map<string, {
+    owner: Buffer; transport: Transport; touched: number; running: () => boolean
+  }>()
+  constructor(private readonly plane: Plane, private readonly host: ToolHost, private readonly config: () => Config,
+    private readonly nativeCall?: NativeCall) {}
 
   private async north<N extends keyof typeof northInputs>(
     actor: Actor, name: N, input: NorthInputs[N], signal: AbortSignal,
@@ -81,10 +85,22 @@ export class Sessions {
   }
 
   private async open(owner: Buffer) {
-    const server = new Server({ name: 'gemux-' + this.plane, version }, { capabilities: { tools: {} } })
+    const server = new Server({ name: this.nativeCall ? this.config().server.app_mention.slice(1).toLowerCase().replaceAll(' ', '-') : 'gemux-' + this.plane, version }, { capabilities: { tools: {} } })
+    // The web connector can initialize a new transport per call. Its HTTP
+    // lifetime is independent of the binding, ticket and durable operation.
+    if (this.nativeCall) {
+      const idleBefore = Date.now() - 30 * 60_000
+      for (const [id, item] of this.sessions) {
+        if (item.touched > idleBefore || item.running()) continue
+        this.sessions.delete(id)
+        await item.transport.close()
+      }
+    }
+    const calls = new Map<RequestId, AbortController>()
     const transport = new Transport({
+      enableJsonResponse: !!this.nativeCall,
       sessionIdGenerator: randomUUID,
-      onsessioninitialized: id => { this.sessions.set(id, { owner, transport }) },
+      onsessioninitialized: id => { this.sessions.set(id, { owner, transport, touched: Date.now(), running: () => calls.size > 0 }) },
       onsessionclosed: id => { this.sessions.delete(id) },
     })
     let initialized = false
@@ -98,7 +114,6 @@ export class Sessions {
     })
     // The SDK signal also fires on transport close. Only a cancellation notification
     // (including request ID zero) or local shutdown may signal the actual operation.
-    const calls = new Map<RequestId, AbortController>()
     server.setNotificationHandler(CancelledNotificationSchema, ({ params }) => {
       const id = params.requestId
       if (id === undefined || !calls.has(id)) return
@@ -116,7 +131,7 @@ export class Sessions {
           ? call(northInputs, params.name, params.arguments, this.config, authInfo.token, (name, input) =>
               this.north(authInfo.extra?.actor as Actor, name, input, signal))
           : call(southInputs, params.name, params.arguments, this.config, authInfo.token, (name, input) =>
-              this.host.south(authInfo.token, name, input, signal)))
+              this.nativeCall ? this.nativeCall(name, input, signal) : this.host.south(authInfo.token, name, input, signal)))
       } finally {
         calls.delete(requestId)
       }
@@ -139,6 +154,7 @@ export class Sessions {
         identity.modes, identity.disabled])).digest()
     const session = id === null ? { owner, transport: await this.open(owner) } : this.sessions.get(id)
     if (!session || !timingSafeEqual(owner, session.owner)) return new Response(null, { status: 404 })
+    if ('touched' in session) session.touched = Date.now()
     const { transport } = session
     const authInfo = typeof identity === 'string'
       ? { clientId: 'executor', token: identity, scopes: [] }
@@ -147,6 +163,7 @@ export class Sessions {
       return await transport.handleRequest(request, { ...frame, authInfo })
     } finally {
       if (!transport.sessionId) await transport.close()
+      else if ('touched' in session) session.touched = Date.now()
     }
   }
 

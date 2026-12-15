@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>gemux · 控制台</title>
+  <link rel="icon" href="/gemux.png" type="image/png">
+  <link rel="stylesheet" href="./console.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <svg aria-hidden="true" width="0" height="0" class="defs">
+    <defs><linearGradient id="gemini-star" x2="100%" y2="70%">
+      <stop stop-color="#6899ff"/><stop offset=".42" stop-color="#2682fa"/>
+      <stop offset=".78" stop-color="#8150e5"/><stop offset="1" stop-color="#d676bb"/>
+    </linearGradient></defs>
+  </svg>
+  <a href="#main" class="skip">跳至主内容</a>
+  <div id="root" class="shell">
+    <header class="top"><div class="brand"><img src="/gemux.png" alt="" width="42" height="42">gemux</div></header>
+    <main id="main"><p role="status">正在读取服务状态…</p></main>
+    <noscript>请在浏览器中允许此页面运行 JavaScript。</noscript>
+  </div>
+  <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

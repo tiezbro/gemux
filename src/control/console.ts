@@ -1,0 +1,267 @@
+import { Hono } from 'hono'
+import { version } from '../version.js'
+import { sanitize, signature } from '../core/delivery.js'
+import type { Engine, JobData, TurnData } from '../core/engine.js'
+import type { ConfigManager } from '../config/manager.js'
+import type { Store } from '../store/repositories.js'
+import { editSettings, settings } from './settings.js'
+import type { TunnelHealth } from './tunnel-health.js'
+import type { TunnelProcess } from '../hosts/cloudflared.js'
+import { z, ZodError } from 'zod'
+import { id, southInputs } from '../mcp/contracts.js'
+import { appMention, problem } from '../config/schema.js'
+import { defaultSendConfigured } from '../browser/preferences.js'
+import type { HostBlock } from '../browser/bridge-client.js'
+
+const hostNotices: Record<HostBlock, string> = {
+  PAGE_LOGIN: '请在专用浏览器中核实 Google 登录，完成后恢复执行器。',
+  PAGE_CAPTCHA: 'Google 要求本人完成验证，网页委派已暂停。',
+  PAGE_UNUSUAL_TRAFFIC: 'Google 提示网络异常流量，网页委派已暂停。请等待限制解除，避免重复刷新。',
+  EGO_SPACE_MISSING: '未找到 Ego Lite 专用空间，请检查浏览器及空间归属。',
+  EGO_SPACE_NOT_OWNED: 'Ego Lite 专用空间当前由用户控制，网页委派已暂停。',
+}
+import { applyHostBatch, applyHostChange, discoverHosts, hostNames, previewHostBatch, previewHostChange } from '../hosts/onboard.js'
+
+export interface ConsoleOptions {
+  config: ConfigManager
+  engine: Engine
+  store: Store<JobData, TurnData>
+  tunnel?: TunnelHealth
+  runtime?: () => {
+    executor?: boolean; web?: boolean; tabs?: number; concurrency?: number; activeSlots?: number
+    blockReason?: HostBlock
+    browserRunning?: boolean; primaryLinked?: boolean; hostTabLimit?: number; tunnelProcess?: TunnelProcess
+  }
+  autostart?: { get(): Promise<boolean>; set(on: boolean): Promise<void> }
+  onboarding?: { home?: string; cliPath?: string }
+}
+
+const hostChange = z.strictObject({
+  host: z.enum(hostNames), agent: id, action: z.enum(['install', 'remove', 'restore']),
+  backup: z.string().min(1).max(256).optional(),
+})
+const hostBatch = z.strictObject({ requests: z.array(hostChange).min(1).max(hostNames.length) })
+const previewHost = z.union([hostChange, hostBatch])
+const revisionField = { revision: z.string().regex(/^[a-f0-9]{64}$/) }
+const applyHost = z.union([hostChange.extend(revisionField), hostBatch.extend(revisionField)])
+
+/** Public pages see aggregate counters only. Never project a full job or configuration here. */
+export function publicStatus({ config, store, runtime }: ConsoleOptions) {
+  const current = runtime?.()
+  return {
+    version, uptimeSec: Math.floor(process.uptime()), memoryBytes: process.memoryUsage().rss,
+    connected: current?.executor === true, paused: config.paused || config.current.server.pause_new,
+    ...store.delegationCounts(new Date().setHours(0, 0, 0, 0)),
+  }
+}
+
+type Task = ReturnType<ConsoleOptions['store']['recentDelegations']>[number]
+
+// The ledger can predate Task-only dispatch. Keep the recorded display
+// fields separate from the preferences accepted for a new delegation.
+function recordedWeb({ mode, model, thinking }: { mode: string; model: string; thinking?: string }) {
+  return { mode, model, ...(mode === 'chat' && thinking === 'high' && { thinking }) }
+}
+
+function describe(row: Task) {
+  const { data, created_at, updated_at, status, stage } = row
+  const { progress, owner, next_action, mode, agent, workspace, branch, delivery, web } = data
+  return {
+    id: row.delegation_id, status, created_at, updated_at, stage, owner, next_action,
+    started_at: row.started_at, finished_at: row.finished_at, writer: row.writer,
+    tree_id: row.tree_id.slice(0, 16), tree_writer: row.tree_writer,
+    agent, workspace, branch, mode, error: data.error?.code,
+    web: web && recordedWeb(web),
+    delivery: delivery && { source: delivery.source, bytes: delivery.bytes,
+      host_received: delivery.host_received, displayed: delivery.displayed },
+    title: data.request.prompt?.split(/[\n\r]/, 1)[0].trim() || row.delegation_id,
+    steps: progress.plan?.steps.length ?? 0, completed: progress.completed?.length ?? 0,
+  }
+}
+
+function detail(row: Task, store: ConsoleOptions['store']) {
+  const { progress, handoff, review } = row.data
+  const verification = progress.verification
+  const passed = progress.upstream_checks?.filter(check =>
+    verification?.accepted && progress.version === verification.version && check.version === verification.version)
+    .map(check => check.preset) ?? []
+  // Free-form acceptance notes can contain private data. Expose only the count.
+  const pending = progress.pending_acceptance?.length ?? 0
+  return {
+    ...describe(row),
+    plan: (progress.plan?.steps ?? []).map(({ id, description }) => ({
+      id, description, completed: !!progress.completed?.includes(id),
+    })),
+    files: [...new Set([...(handoff?.files_changed ?? []), ...(progress.patches ?? []).flatMap(p => p.paths)])],
+    conflicts: [...new Set([...(handoff?.conflicts ?? []), ...(progress.conflicts ?? []).flatMap(p => p.paths)])],
+    reason: handoff?.reason, events: store.activity(row.delegation_id),
+    upstream: pending || passed.length ? { pending, passed } : undefined,
+    handoff: handoff && { reason: handoff.reason, fault: handoff.fault,
+      applied: handoff.applied, completed: handoff.completed },
+    verification: verification && {
+      accepted: verification.accepted, attempt: verification.round, remaining: verification.remaining,
+      cleanup_confirmed: verification.cleanup_confirmed, next_action: verification.next_action,
+      checks: verification.checks.map(({ preset, status, errors }) => ({
+        preset, status, errors: errors.map(({ code, category }) => ({ code, category })),
+      })),
+    },
+    review: review?.verdict, review_source: review?.source, review_approved: review?.approved,
+  }
+}
+
+function managedIssue(config: ConfigManager, state?: TunnelProcess) {
+  if (config.current.tunnel.mode === 'off' || state === 'running') return
+  switch (state) {
+    case 'missing': return '未找到可信的 cloudflared 可执行文件'
+    case 'unsafe': return '请核对运行平台、关联域名与隧道配置'
+    case 'starting': return '正在启动 cloudflared'
+    case 'exited': return 'cloudflared 进程已退出，请核对版本与隧道令牌后重启服务'
+    case 'failed': return '无法启动 cloudflared，请检查安装与访问权限'
+    default: return 'cloudflared 进程未运行'
+  }
+}
+
+function diagnostics({ config, store, runtime, tunnel }: ConsoleOptions) {
+  const live = runtime?.()
+  const cfg = config.current
+  const health = store.health()
+  const site = cfg.bridge?.public_origin ?? cfg.tunnel.public_url
+  const issue = managedIssue(config, live?.tunnelProcess)
+  const online = !issue && tunnel?.online
+  const validDb = health.foreign_keys && health.journal_mode === 'wal'
+  const enabled = (policy: { enabled: boolean, pause_new: boolean, delegation: string }) =>
+    policy.enabled && !policy.pause_new && policy.delegation !== 'off'
+  const eligible = config.paused || !enabled(cfg.server) ? [] :
+    cfg.upstream_agents.filter(a => a.type === 'native' && a.adapter && enabled(a) && a.modes.length &&
+      (a.policy_source === 'host' ||
+        a.workspaces.some(id => enabled(cfg.workspaces[id]) && a.modes.some(mode => cfg.workspaces[id].modes.includes(mode)))))
+  const deliveries = store.recentDelegations().flatMap(({ data }) => data.delivery ? [data.delivery] : [])
+  const received = deliveries.filter(d => d.host_received).length
+  const displayed = deliveries.filter(d => d.displayed).length
+  const mention = cfg.server.app_mention
+  const partial = cfg.egolite.launch === 'start' && !defaultSendConfigured(cfg.egolite.selectors, cfg.egolite.web)
+  return { checks: [
+    { id: 'config', label: '配置校验', status: config.paused || config.pendingRestart ? 'blocked' : 'ok',
+      detail: config.paused ? '配置未通过校验，已暂停新委派' : config.pendingRestart ? '部分变更等待重启' : '已应用当前配置' },
+    { id: 'storage', label: 'SQLite', status: validDb ? 'ok' : 'blocked',
+      detail: validDb ? 'WAL 与外键约束已启用' : '请检查状态目录与数据库' },
+    { id: 'agents', label: '上游范围', status: eligible.length ? 'ok' : 'off',
+      detail: eligible.length + ' 个原生 Agent 已开放委派，其中 ' + eligible.filter(a => a.policy_source === 'host').length +
+        ' 个继承当前工作树权限。客户端安装和实际可用权限需另行核验。' },
+    { id: 'web', label: '网页通道', status: live?.web && !partial ? 'ok' : 'blocked',
+      detail: partial ? '内置驱动缺少默认模式的发件选择器，请核对 egolite.selectors。' :
+        live?.web ? '已接入网页调度通道，登录与应用关联单独核验' : '网页调度通道未连接' },
+    { id: 'browser', label: '浏览器实例',
+      status: live?.browserRunning === false ? 'off' : live?.browserRunning || live?.tabs !== undefined ? 'ok' :
+        !live?.web ? 'off' : 'blocked',
+      detail: live?.browserRunning === false ? '等待实际委派唤醒' :
+        live?.tabs !== undefined ? '已观测到 ' + live.tabs + ' 个受管业务标签页' :
+        live?.browserRunning ? '内置实例已启动' : '浏览器实例和标签页数量待核实' },
+    { id: 'login', label: '应用关联与原生领取', status: live?.primaryLinked ? 'ok' : 'blocked',
+      detail: live?.primaryLinked ? '已观察到原生领取成功。当前登录状态仍由专用浏览器核实' :
+        '尚未确认原生领取。请本人在专用浏览器中核实登录和应用关联' },
+    { id: 'mention', label: '应用提及名和工具清单', status: appMention.safeParse(mention).success ? 'ok' : 'blocked',
+      detail: mention + ' · 服务定义了 ' + Object.keys(southInputs).length + ' 项工具，实际可用范围逐单核对' },
+    { id: 'executor', label: '执行器', status: live?.executor ? 'ok' : 'blocked',
+      detail: live?.executor ? '执行器已连接，每次调用仍需核验' :
+        live?.blockReason ? hostNotices[live.blockReason] : '尚未连接执行器' },
+    { id: 'tunnel', label: 'HTTPS 入口',
+      status: online ? 'ok' : !site && cfg.tunnel.mode === 'off' ? 'off' : 'blocked',
+      detail: (site ? site + ' · ' : '') + (issue ?? (online ? '已确认 HTTPS 入口可回到本机南向服务' :
+        !site ? '未配置公开入口' : '未确认 HTTPS 入口能回到本机南向服务')) },
+    { id: 'delivery', label: '最近委派的交付记录',
+      status: !deliveries.length ? 'off' : received === deliveries.length ? 'ok' : 'blocked',
+      detail: deliveries.length + ' 份交付回执，宿主确认收件 ' + received + ' 份，确认展示 ' + displayed + ' 份' },
+  ] }
+}
+
+/** Mounted only behind the console's session check, origin check and CSRF guard. */
+export function createConsoleApi(options: ConsoleOptions) {
+  const app = new Hono()
+  const { config, store, engine, autostart, runtime, onboarding } = options
+  const clean = <T>(data: T) => sanitize(data, config.current)
+  app.onError((e, c) => {
+    const code = e instanceof ZodError || e instanceof SyntaxError ? 'INVALID_REQUEST'
+      : 'code' in e && typeof e.code === 'string' && /^[A-Z_]{3,64}$/.test(e.code) ? e.code : 'INTERNAL_ERROR'
+    return c.json({ error: code }, code === 'NOT_FOUND' ? 404 : code === 'CONFIG_CONFLICT' ? 409 :
+      code === 'INTERNAL_ERROR' ? 500 : 400)
+  })
+  app.get('/config', async c => c.json(clean(await settings(config, store.recentSessions()))))
+  app.post('/config/rescan', async c => {
+    z.strictObject({}).parse(await c.req.json())
+    if (!await config.reload()) throw problem('INVALID_CONFIG')
+    return c.json(clean(await settings(config, store.recentSessions())))
+  })
+  app.get('/diagnostics', async c => {
+    if (!managedIssue(config, runtime?.().tunnelProcess)) await options.tunnel?.check(true)
+    return c.json(clean(diagnostics(options)))
+  })
+  const hostOptions = () => ({
+    ...onboarding, config: config.current, configPath: config.configPath, envFile: config.envFile,
+  })
+  app.get('/hosts', async c => c.json(clean({
+    available: !!onboarding, hosts: onboarding ? await discoverHosts(hostOptions()) : [],
+  })))
+  for (const operation of ['preview', 'apply']) app.post('/hosts/' + operation, async c => {
+    if (!onboarding) return c.json({ error: 'ONBOARDING_UNAVAILABLE' }, 409)
+    if (config.paused) return c.json({ error: 'INVALID_CONFIG' }, 409)
+    const input = (operation === 'apply' ? applyHost : previewHost).parse(await c.req.json())
+    const options = hostOptions()
+    const configRevision = config.revision
+    const preview = 'requests' in input ? await previewHostBatch(options, input.requests)
+      : await previewHostChange(options, input)
+    const revision = signature([configRevision, preview.revision])
+    if (config.revision !== configRevision || config.paused) throw problem('CONFIG_CONFLICT')
+    if (!('revision' in input)) return c.json(clean({ ...preview, revision }))
+    if (revision !== input.revision) throw problem('CONFIG_CONFLICT')
+    const applied = 'requests' in input ? await applyHostBatch(options, input.requests, preview.revision)
+      : await applyHostChange(options, { ...input, revision: preview.revision })
+    return c.json(clean({ ...applied, revision }))
+  })
+  app.post('/autostart', async c => {
+    const { enabled } = z.strictObject({ enabled: z.boolean() }).parse(await c.req.json())
+    if (!autostart) return c.json({ error: 'AUTOSTART_UNAVAILABLE' }, 409)
+    await autostart.set(enabled)
+    if (await autostart.get() !== enabled) return c.json({ error: 'AUTOSTART_UNCONFIRMED' }, 409)
+    return c.json({ enabled })
+  })
+  for (const name of ['preview', 'apply', 'restore'] as const) {
+    app.post('/config/' + name, async c =>
+      c.json(clean(await editSettings(config, name, await c.req.json(), store.recentSessions()))))
+  }
+  app.get('/overview', async c => {
+    const system = publicStatus(options)
+    const live = runtime?.()
+    const issue = managedIssue(config, live?.tunnelProcess)
+    if (!issue) void options.tunnel?.check()
+    const payload = {
+      ...system, executor: system.connected, memory: system.memoryBytes, web: !!live?.web,
+      executorIssue: !system.connected && live?.blockReason ? hostNotices[live.blockReason] : undefined,
+      tunnel: !issue && !!options.tunnel?.online, tunnelProcess: live?.tunnelProcess,
+      tabs: live?.tabs, concurrency: live?.concurrency,
+      activeSlots: live?.activeSlots, hostTabLimit: live?.hostTabLimit,
+      pendingRestart: config.pendingRestart, browserRunning: live?.browserRunning, primaryLinked: live?.primaryLinked,
+      todayZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      autostart: await autostart?.get().catch(() => null) ?? null,
+      tasks: store.recentDelegations().map(row => {
+        const item = clean(describe(row))
+        return { ...item, title: item.title.slice(0, 160) }
+      }),
+    }
+    return c.json(payload)
+  })
+  app.get('/tasks/:id', c => {
+    const row = store.recentDelegations(id.parse(c.req.param('id')))[0]
+    if (!row) throw problem('NOT_FOUND')
+    const item = clean(detail(row, store))
+    return c.json({ ...item, title: item.title.slice(0, 160) })
+  })
+  app.post('/tasks/:id/cancel', async c => {
+    z.strictObject({}).parse(await c.req.json())
+    const key = id.parse(c.req.param('id'))
+    if (!store.delegation(key)) throw problem('NOT_FOUND')
+    await engine.cancel({ agent: '$admin', caller: '$admin' }, key)
+    return c.json({ ok: true })
+  })
+  return app
+}

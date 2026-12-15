@@ -4,16 +4,22 @@ import { nativeActor } from '../hosts/native.js'
 import { getRequestListener, type HttpBindings } from '@hono/node-server'
 import { Hono } from 'hono'
 import type { Config } from '../config/schema.js'
-import type { Actor, ToolHost } from './contracts.js'
+import { id, type Actor, type ToolHost } from './contracts.js'
 import { controls } from '../control/api.js'
+import type { TunnelHealth } from '../control/tunnel-health.js'
 import { agentFor, bearer, matches } from './auth.js'
 import { checkNorth } from './northbound.js'
 import { checkSouth } from './southbound.js'
-import { Sessions } from './protocol.js'
+import { isConsolePath, checkLocalConsole, type WebConsole } from '../control-web/index.js'
+import { Sessions, type NativeCall } from './protocol.js'
 
 interface Options {
   config: () => Config
   host: ToolHost
+  console?: WebConsole
+  tunnel?: TunnelHealth
+  nativeCall?: NativeCall
+  lifecycle?: (actor: Actor, id: string, archived: boolean) => Promise<void>
   resolveHost?: (agentId: string, request: Request) => Actor | Promise<Actor>
   resolveExecutor?: (request: Request) => Promise<string | undefined>
   testLoopback?: boolean | { data: number, control: number }
@@ -52,9 +58,28 @@ export async function listenMcp(options: Options) {
   const north = new Hono<{ Bindings: HttpBindings }>()
   const south = new Hono<{ Bindings: HttpBindings }>()
   const upstream = new Sessions('north', host, config)
-  const downstream = new Sessions('south', host, config)
+  const downstream = new Sessions('south', host, config, options.nativeCall)
   north.route('/api', controls(config, host))
   north.notFound(() => new Response(null, { status: 404 }))
+  // Only the native host can attest archive state. It is not a model tool.
+  north.post('/upstream/lifecycle', async c => {
+    const token = bearer(c.env.incoming)
+    const agent = token && agentFor(config(), token)
+    if (!agent || !agent.adapter || !options.lifecycle) return new Response(null, {status:403})
+    const bytes = Number(c.req.header('content-length'))
+    if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > 1024 ||
+        c.req.header('content-type') !== 'application/json') return new Response(null, {status:400})
+    try {
+      const actor = nativeActor(agent, c.req.raw)
+      const event = await c.req.json()
+      const reference = id.parse(event.delegation_id)
+      if (typeof event.archived !== 'boolean' || (actor.delegation_id && actor.delegation_id !== reference)) {
+        return new Response(null, {status:400})
+      }
+      await options.lifecycle(actor, reference, event.archived)
+      return new Response(null, {status:204})
+    } catch { return new Response(null, {status:403}) }
+  })
   north.all('/upstream/mcp', async c => {
     const token = bearer(c.env.incoming)
     const agent = token && agentFor(config(), token)
@@ -65,7 +90,7 @@ export async function listenMcp(options: Options) {
     try {
       actor = options.resolveHost
         ? await options.resolveHost(agent.id, c.req.raw)
-        : agent.adapter === 'pi'
+        : agent.adapter === 'pi' || agent.adapter === 'stdio'
           ? nativeActor(agent, c.req.raw)
           : { agent: agent.id, caller: '', disabled: true }
     } catch {
@@ -76,8 +101,18 @@ export async function listenMcp(options: Options) {
     }
     return upstream.handle(c.req.raw, c.env.incoming, actor)
   })
+  if (options.console) north.route('/', options.console.app)
   south.all('/mcp/:secret', async c => {
+    if (options.nativeCall) {
+      // The path was authenticated by checkSouth. Initialization and catalog
+      // discovery own no project. Every tool request carries its own ticket.
+      if (c.req.raw.headers.has('authorization') || c.req.raw.headers.has('x-gemux-proof')) {
+        return new Response(null, { status: 401 })
+      }
+      return downstream.handle(c.req.raw, c.env.incoming, config().server.mcp_secret)
+    }
     // In web mode a stale or unproven channel cannot fall back to a bearer.
+    if (c.req.raw.headers.has('x-gemux-proof')) return new Response(null, { status: 401 })
     const token = options.resolveExecutor
       ? await options.resolveExecutor(c.req.raw).catch(() => undefined)
       : bearer(c.env.incoming)
@@ -90,10 +125,16 @@ export async function listenMcp(options: Options) {
   let ready = false
   const data = await listen(
     south, testLoopback ? '127.0.0.1' : server.public_host, testLoopback ? ports.data : server.public_port,
-    req => ready ? checkSouth(req, config()) : 404,
+    req => {
+      if (!ready) return 404
+      const status = checkSouth(req, config())
+      if (status === 404 && req.method === 'GET') options.tunnel?.observe(req.url)
+      return status
+    },
   )
   try {
-    const control = await listen(north, '127.0.0.1', testLoopback ? ports.control : 8788, req => checkNorth(req, config()))
+    const control = await listen(north, '127.0.0.1', testLoopback ? ports.control : 8788, req =>
+      options.console && isConsolePath(req.url) ? checkLocalConsole(req) : checkNorth(req, config()))
     ready = true
     let stopping: Promise<void> | undefined
     return {

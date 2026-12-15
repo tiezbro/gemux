@@ -1,6 +1,9 @@
 import { basename } from 'node:path'
 import type { Mode, Preset, Workspace } from '../config/schema.js'
 import { Verifier, type VerificationResult, type VerificationState } from '../gatekeeper/verifier.js'
+import { assess, type Check } from '../gatekeeper/report.js'
+import { usesWorktreeCheck } from '../gatekeeper/worktree-check.js'
+import type { BoundCheck } from '../gatekeeper/host-check.js'
 import type { Plan, Review, SouthInputs } from '../mcp/contracts.js'
 import { Executor } from '../sandbox/executor.js'
 import { Patcher, type JournalOwner, type PatchResult, type Snapshot } from '../sandbox/patcher.js'
@@ -26,6 +29,9 @@ export interface Progress {
   retried?: string[]
   patches?: { step_id: string, snapshot_id: string, paths: string[] }[]
   completed?: string[]
+  pending_acceptance?: string[]
+  upstream_checks?: { preset: string; version: string; operation_id: string; run_id?: string; tests?: Check['tests'] }[]
+  preflight_satisfied?: { path: string; sha256: string }[]
   verification?: VerificationResult
   checkpoint?: VerificationState
   developer_checkpoint?: VerificationState
@@ -44,7 +50,7 @@ export interface TurnContext {
   mode: Mode
   workspace: Workspace
   /** Trusted host restrictions. Standalone test turns use the workspace policy. */
-  execution?: { active: boolean; verify: boolean }
+  execution?: { active: boolean; verify: boolean; check?: BoundCheck; runner?: import('../sandbox/runner.js').RunnerStatus }
   deadline: number
   prompt: string
   context_files?: string[]
@@ -113,13 +119,17 @@ export class Turn {
       const paths = ctx.findings?.flatMap(f => f.path && f.severity !== 'NIT' ? [f.path] : [])
       this.correctionPaths = new Set(paths)
       if (!this.progress.correction_version) {
-        const prior = this.progress.checkpoint?.result
+        // A caller that only supplied the outstanding acceptance checks has
+        // not started its own verification round yet.
+        const prior = this.progress.checkpoint?.result ??
+          (ctx.role === 'upstream' ? this.progress.developer_checkpoint?.result : undefined)
         if (!prior?.accepted || !this.correctionPaths.size) refuse('REPAIR_SCOPE')
         if (!prior.remaining && ctx.role === 'repair') refuse('VERIFICATION_EXHAUSTED')
         this.progress.correction_version = prior.version
         this.progress.version = undefined
         this.progress.verification = undefined
         this.progress.requested_body = false
+        this.progress.preflight_satisfied = undefined
       }
     }
     this.deliveryOnly = !!this.progress.verification?.accepted || !!this.progress.requested_body
@@ -131,8 +141,8 @@ export class Turn {
       onRead: (path, hash) => this.reads.hashes.set(path, hash),
     })
     if (guard instanceof ReviewGuard) this.proof = new ReviewProof(guard, ctx, this.reader)
-    this.executor = new Executor(guard, workspace)
-    this.verifier = new Verifier(this.executor)
+    this.executor = new Executor(guard, workspace, ctx.execution?.check, ctx.execution?.runner)
+    this.verifier = new Verifier(this.executor, () => this.changes())
     this.patcher = new Patcher(guard, {
       delegation_id, journal: ctx.journal, retention: workspace.snapshot_retention,
       authorize: () => this.authorize('write'), record: snapshot => ctx.record(snapshot),
@@ -174,12 +184,28 @@ export class Turn {
     if (Date.now() >= deadline) refuse('DEADLINE_EXPIRED')
   }
 
+  private get callerChecks() {
+    return this.ctx.mode === 'readonly' ? [] : this.ctx.workspace.gatekeeper.upstream_presets ?? []
+  }
+
+  // Only executions performed by the original caller against the current
+  // verified tree can clear an obligation. Free-form notes never name tools.
+  pendingChecks() {
+    const { version, upstream_checks } = this.progress
+    return this.callerChecks.filter(name =>
+      !version || !upstream_checks?.some(item => item.preset === name && item.version === version))
+  }
+
   private presets(usage: 'manual' | 'quick') {
     const { execution, workspace, role, mode } = this.ctx
-    if (this.deliveryOnly || this.correctionPaths || role === 'reviewer' || mode === 'readonly' ||
+    if (role === 'reviewer' || mode === 'readonly' ||
         !workspace.trusted || !workspace.enabled || !workspace.modes.includes('exec') ||
         (execution && execution.active !== true) || (usage === 'quick' && mode !== 'patch')) return []
-    return Object.keys(workspace.presets).filter(name => workspace.presets[name].usage.includes(usage))
+    if (this.deliveryOnly) return role === 'upstream' && usage === 'manual' && this.progress.verification?.accepted
+      ? this.pendingChecks() : []
+    if (this.correctionPaths) return []
+    return Object.keys(workspace.presets).filter(name => !this.callerChecks.includes(name) &&
+      workspace.presets[name].usage.includes(usage) && !execution?.runner?.blocked?.[name])
   }
 
   private async authorizePreset(usage: 'manual' | 'quick', preset: string) {
@@ -189,7 +215,9 @@ export class Turn {
 
   private async authorizeVerification() {
     const { execution, workspace, mode } = this.ctx
-    if ((execution && execution.verify !== true) || !workspace.modes.includes(mode)) {
+    if ((execution && execution.verify !== true) || !workspace.modes.includes(mode) ||
+        (this.callerChecks.length && (!workspace.modes.includes('exec') || execution?.active === false ||
+          this.callerChecks.some(name => execution?.runner?.blocked?.[name])))) {
       refuse('VERIFICATION_UNAVAILABLE')
     }
     await this.authorize('exec')
@@ -230,6 +258,12 @@ export class Turn {
     return result
   }
 
+  private get canHandOffAcceptance() {
+    const { verification, requested_body, pending_acceptance } = this.progress
+    return (this.ctx.role === 'developer' || this.ctx.role === 'repair') &&
+      verification?.accepted && !requested_body && (!pending_acceptance || this.callerChecks.length > 0)
+  }
+
   private async capabilities() {
     const { mode, role, workspace } = this.ctx
     const tools: (keyof SouthInputs)[] = ['submit_turn']
@@ -261,12 +295,16 @@ export class Turn {
           tools.push('safe_patch')
           if (!this.correctionPaths) tools.push('rollback_turn')
         }
-        if (manual_presets.length) tools.push('scoped_exec')
       }
     }
-    if (this.deliveryOnly || mode === 'readonly') submit_actions.push('deliver')
+    if (manual_presets.length) tools.push('scoped_exec')
+    if (this.canHandOffAcceptance) submit_actions.push('handoff')
+    if ((this.deliveryOnly && !this.pendingChecks().length) || mode === 'readonly') submit_actions.push('deliver')
     return {
       allowed_write_globs, allowed_write_paths,
+      ...(usesWorktreeCheck(this.ctx.workspace)
+        ? { verification_scope: 'Worktree change integrity only. Application tests are separate.' } : {}),
+      ...(this.callerChecks.length && this.deliveryOnly ? { pending_acceptance: this.pendingChecks() } : {}),
       verify_presets: verify ? workspace.gatekeeper.verify_presets : [],
       capabilities: { tools, submit_actions, manual_presets, manual_targets, quick_presets, verification },
     }
@@ -299,6 +337,7 @@ export class Turn {
       review_paths, findings, plan, applied, completed, verification, snapshot: this.baseline,
       review_base: this.ctx.review_base, review_current: this.ctx.review_current,
       satisfied: this.progress.satisfied, conflicts: this.progress.conflicts,
+      pending_acceptance: this.progress.pending_acceptance,
       ...grant, review: workspace.review,
     }) }
   }
@@ -337,7 +376,8 @@ export class Turn {
   private lockedEntries() {
     const { gatekeeper, presets } = this.ctx.workspace
     const paths = this.verifier.protectedPaths()
-    if (gatekeeper.verify_presets.some(id => ['npm', 'pnpm', 'yarn'].includes(basename(presets[id].cmd)))) {
+    if ([...gatekeeper.verify_presets, ...this.callerChecks].some(id =>
+      ['npm', 'pnpm', 'yarn'].includes(basename(presets[id].cmd)))) {
       paths.push('package.json')
     }
     return new Set(paths.map(path => path.normalize('NFKC').toLowerCase()))
@@ -436,18 +476,34 @@ export class Turn {
     return { reply: { ...result } }
   }
 
-  private async execute({ preset, target }: SouthInputs['scoped_exec']): Promise<TurnResult> {
+  private async execute({ preset, target, operation_id }: SouthInputs['scoped_exec']): Promise<TurnResult> {
     await this.authorizePreset('manual', preset)
-    const { mode, deadline, signal } = this.ctx
+    const { mode, deadline, signal, workspace } = this.ctx
+    const version = this.progress.version
+    if (this.deliveryOnly) {
+      if (target || this.pendingChecks()[0] !== preset) refuse('EXEC_FORBIDDEN')
+      if (!version || await this.version() !== version) refuse('VERIFICATION_CHANGED')
+      await this.authorize('exec')
+    }
     const result = await this.executor.run({ usage: 'manual', preset, target, mode, deadline, signal })
-    return { reply: { ...result }, event: result.cleanup_confirmed ? undefined : 'uncertain' }
+    if (!result.cleanup_confirmed) return { reply: { ...result }, event: 'uncertain' }
+    if (!this.deliveryOnly || !version) return { reply: { ...result } }
+    const { status, tests, errors } = await assess(this.executor.guard, workspace.presets[preset], result)
+    if (await this.version() !== version) refuse('VERIFICATION_CHANGED')
+    await this.authorize('exec')
+    if (status === 'passed') this.save({
+      upstream_checks: [...this.progress.upstream_checks ?? [], { preset, version, operation_id, run_id: result.run_id, tests }],
+      pending_acceptance: this.pendingChecks().slice(1),
+    })
+    return { reply: { ...result, version, status, tests, verification_errors: errors, pending_acceptance: this.pendingChecks() } }
   }
 
   private async requirePlan(exact: boolean) {
     const { plan, applied = [], satisfied = [] } = this.progress
     if (this.ctx.mode !== 'patch' || !plan) return
     const actual = new Set((await this.changes()).map(item => item.path))
-    for (const item of this.ctx.preflight_satisfied ?? []) {
+    const ready = this.ctx.preflight_satisfied ?? this.progress.preflight_satisfied ?? []
+    for (const item of ready) {
       if ('sha256:' + (await this.reads.current(item.path))?.hash !== item.sha256) refuse('VERIFICATION_CHANGED')
       actual.add(item.path)
     }
@@ -457,7 +513,7 @@ export class Turn {
     const missing = plan.steps.filter(step => step.paths.some(path => !actual.has(path)) ||
       (exact && step.paths.length && !applied.includes(step.id) &&
        !satisfied.some(item => item.step_id === step.id) &&
-       !step.paths.every(path => this.ctx.preflight_satisfied?.some(item => item.path === path))))
+       !step.paths.every(path => ready.some(item => item.path === path))))
     if (missing.length) refuse('PLAN_INCOMPLETE', { missing: missing.map(step => step.id) })
   }
 
@@ -487,9 +543,18 @@ export class Turn {
       this.deliveryOnly = accepted
       this.save({
         verification, version: accepted ? version : undefined,
+        ...(this.callerChecks.length ? {
+          pending_acceptance: accepted ? this.callerChecks : undefined, upstream_checks: undefined,
+          preflight_satisfied: accepted ? this.ctx.preflight_satisfied : undefined,
+        } : {}),
         completed: accepted ? [...this.progress.applied ?? [], ...this.progress.satisfied?.map(s => s.step_id) ?? []] : [],
       })
-      return { event, reply: structuredClone({ ...verification }) }
+      const grant = accepted ? await this.capabilities() : undefined
+      return { event, reply: structuredClone({
+        ...verification, ...grant,
+        ...(accepted && this.pendingChecks().length
+          ? { next_action: this.ctx.role === 'upstream' ? 'scoped_exec' : 'handoff' } : {}),
+      }) }
     } finally {
       this.ctx.status?.('running')
     }
@@ -511,9 +576,14 @@ export class Turn {
         if (action === 'handoff' && this.ctx.role === 'upstream') refuse('FORBIDDEN')
         const { plan, applied, completed, patches, verification } = this.progress
         const changes = this.ctx.mode === 'patch' ? await this.changes() : []
+        if (action === 'handoff' && this.canHandOffAcceptance) {
+          if (await this.version() !== verification?.version) refuse('VERIFICATION_CHANGED')
+          const pending = redact(notes?.trim() || reason.trim()).split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+          if (!this.callerChecks.length) this.save({ pending_acceptance: pending })
+        }
         return { event: action, reply: structuredClone({
           reason: redact(reason), summary: summary && redact(summary), notes: notes && redact(notes),
-          plan, applied, completed, patches, verification,
+          plan, applied, completed, patches, verification, pending_acceptance: this.progress.pending_acceptance,
           files_changed: changes.map(change => change.path),
           hashes: Object.fromEntries(changes.map(change => [change.path, change.sha256])),
         }) }
@@ -550,6 +620,7 @@ export class Turn {
     }
     const readonly = this.ctx.mode === 'readonly'
     if (!readonly && !this.progress.verification?.accepted) refuse('VERIFICATION_REQUIRED')
+    if (this.pendingChecks().length) refuse('ACCEPTANCE_REQUIRED')
     await this.requirePlan(true)
     if (review) refuse('FORBIDDEN')
     const changes = readonly ? [] : await this.changes()
@@ -557,7 +628,8 @@ export class Turn {
     const diff_stat = await this.diffStat(changes)
     const version = await this.version()
     if (!readonly && this.progress.version !== version) refuse('VERIFICATION_CHANGED')
-    const evidence = { version, files_changed, diff_stat, satisfied: structuredClone(this.progress.satisfied) }
+    const evidence = { version, files_changed, diff_stat, satisfied: structuredClone(this.progress.satisfied),
+      ...(this.callerChecks.length ? { upstream_checks: structuredClone(this.progress.upstream_checks) } : {}) }
     const mismatch = declared && JSON.stringify(declared.toSorted()) !== JSON.stringify(files_changed)
     if (!body?.trim() || mismatch) {
       const reason = mismatch ? 'FILES_MISMATCH' : 'BODY_REQUIRED'
@@ -566,6 +638,8 @@ export class Turn {
         this.save({ requested_body: true })
         return { reply: { ...evidence, accepted: false, next_action: 'supply_body', reason } }
       }
+      // Local checks cannot stand in for a missing report from the original caller.
+      if (this.progress.pending_acceptance?.length || this.callerChecks.length) refuse(reason)
       const facts = readonly ? 'Read-only task. No usable response body was provided.'
         : 'Fixed checks passed. Changed files: ' + (files_changed.join(', ') || 'none') + '.'
       return { event: 'deliver', reply: { ...evidence, reason, body: facts, source: 'facts' } }
@@ -573,6 +647,7 @@ export class Turn {
     const safe = redact(body)
     return { event: 'deliver', reply: {
       body: safe, source: safe === body ? 'original' : 'redacted',
+      ...(this.progress.preflight_satisfied ? { reason: 'ALREADY_SATISFIED' } : {}),
       ...evidence,
     } }
   }
@@ -580,8 +655,13 @@ export class Turn {
   async call<N extends keyof SouthInputs>(name: N, input: SouthInputs[N]): Promise<TurnResult> {
     await this.authorize('read')
     const [tool, args] = [name, input] as Request
-    if (this.deliveryOnly && this.baseline && (tool !== 'submit_turn' || args.action !== 'deliver')) {
-      refuse('DELIVERY_ONLY')
+    if (this.deliveryOnly && this.baseline) {
+      const reclaim = tool === 'claim_turn' && !args.view && !args.path &&
+        this.ctx.role === 'upstream' && this.progress.pending_acceptance
+      const submit = tool === 'submit_turn' &&
+        (args.action === 'deliver' || (args.action === 'handoff' && this.canHandOffAcceptance))
+      const callerCheck = tool === 'scoped_exec' && this.ctx.role === 'upstream' && this.pendingChecks().length
+      if (!reclaim && !submit && !callerCheck) refuse('DELIVERY_ONLY')
     }
     if (tool === 'claim_turn') return this.claim(args)
     if (!this.baseline) refuse('CLAIM_REQUIRED')
@@ -593,7 +673,7 @@ export class Turn {
       const affected = this.progress.conflicts.filter(c => tool !== 'safe_patch' || c.step_id !== args.step_id)
       requireIndependent(this.progress, affected.flatMap(c => c.paths), args, 'STEP_CONFLICT')
     }
-    if (this.correctionPaths && (tool === 'scoped_exec' || tool === 'rollback_turn')) refuse('REPAIR_SCOPE')
+    if (this.correctionPaths && !this.deliveryOnly && (tool === 'scoped_exec' || tool === 'rollback_turn')) refuse('REPAIR_SCOPE')
     if (tool === 'submit_turn') return this.submit(args)
     if (tool === 'safe_patch') return this.patch(args)
     if (tool === 'rollback_turn') return this.rollback(args)

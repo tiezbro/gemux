@@ -285,3 +285,12 @@ it('fills two available slots concurrently even when both warm tabs must be evic
   const leases = await Promise.all(['third', 'fourth'].map(binding_id => pool.acquire({ ...a, binding_id })))
   expect(new Set(leases.map(lease => lease.pageId))).toEqual(new Set(tabs.keys()))
 })
+
+it('never reopens an old Chat binding as a Task or silently clears its saved ownership', async () => {
+  const {pool,store,tabs} = browser()
+  const before = {archived:false,mode:'chat' as const,chatId:'oldChat'}
+  store.save('a', before)
+  await expect(pool.acquire(a)).rejects.toMatchObject({ code:'MODEL_UNAVAILABLE' })
+  expect(tabs.size).toBe(0)
+  expect(store.load('a')).toEqual(before)
+})

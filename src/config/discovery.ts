@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { lstat, readdir, realpath } from 'node:fs/promises'
-import { dirname, join, relative } from 'node:path'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import picomatch from 'picomatch'
 import { inside, narrow } from './paths.js'
 import { problem, workspaceSchema, type Config, type Workspace } from './schema.js'
@@ -28,9 +28,8 @@ async function recommend(root: string): Promise<WorkspaceCandidate['toolchain']>
   return 'custom'
 }
 
-export async function discover(config: Config, state?: string): Promise<WorkspaceCandidate[]> {
+function matcher(config: Config, state?: string) {
   const { trusted_roots, monorepo_globs, templates, exclude } = config.discovery
-  if (!monorepo_globs.length) return []
   const matches = picomatch(monorepo_globs, matchOptions)
   const skipPath = picomatch(exclude, { ...matchOptions, nocase: true })
   const rules = Object.entries(templates).map(([name, t]) => ({ name, test: picomatch(t.match, matchOptions) }))
@@ -47,18 +46,56 @@ export async function discover(config: Config, state?: string): Promise<Workspac
     })
   }
 
+  function collect(base: string, root: string) {
+    const path = relative(base, root)
+    if (!matches(path)) return
+    const associations = roots.get(root) ?? new Set<string>()
+    for (const { name, test } of rules) if (test(path)) associations.add(name)
+    roots.set(root, associations)
+  }
+  return { roots, excluded, collect }
+}
+
+/** Only a hint to refresh. Discovery and the physical route checks still
+ * establish authority. Check the actual path and its ancestors, never scan
+ * a whole directory tree for an unrelated or already registered caller. */
+export async function needsDiscovery(config: Config, agentId: string, cwd: string, state?: string) {
+  const { trusted_roots, monorepo_globs, templates } = config.discovery
+  if (!monorepo_globs.length || !isAbsolute(cwd)) return false
+  const agent = config.upstream_agents.find(a => a.id === agentId)
+  if (!agent?.enabled || !agent.templates.some(key => templates[key].approved)) return false
+  const directory = await realpath(cwd).catch(() => undefined)
+  if (!directory) return false
+  const registered = new Set(Object.values(config.workspaces).map(w => w.root))
+  const { roots, excluded, collect } = matcher(config, state)
+  for (const base of trusted_roots) {
+    if (!inside(base, directory)) continue
+    for (let root = directory; root !== base; root = dirname(root)) {
+      if (registered.has(root) || excluded(root) || relative(base, root).split(sep).some(s => skip.test(s))) continue
+      if (agent.trusted_roots.length && !agent.trusted_roots.some(dir => inside(dir, root))) continue
+      collect(base, root)
+    }
+  }
+  for (const names of roots.values()) {
+    if (names.size !== 1) continue
+    const [name] = names
+    if (templates[name].approved && agent.templates.includes(name)) return true
+  }
+  return false
+}
+
+export async function discover(config: Config, state?: string): Promise<WorkspaceCandidate[]> {
+  const { trusted_roots, monorepo_globs, templates } = config.discovery
+  if (!monorepo_globs.length) return []
+  const { roots, excluded, collect } = matcher(config, state)
+
   async function visit(base: string, dir: string, patterns: string[]) {
     if (await realpath(dir) !== dir || !(await lstat(dir)).isDirectory()) throw problem('INVALID_ROOT')
     for (const item of await readdir(dir, { withFileTypes: true })) {
       if (!item.isDirectory() || skip.test(item.name)) continue
       const root = join(dir, item.name)
-      const path = relative(base, root)
       if (excluded(root)) continue
-      if (matches(path)) {
-        const associations = roots.get(root) ?? new Set<string>()
-        for (const { name, test } of rules) if (test(path)) associations.add(name)
-        roots.set(root, associations)
-      }
+      collect(base, root)
       const next = narrow(patterns, item.name)
       if (next.length) await visit(base, root, next)
     }

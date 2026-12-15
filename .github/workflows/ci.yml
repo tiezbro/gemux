@@ -59,6 +59,9 @@ jobs:
             'daemon-shutdown', 'delivery-evidence', 'routing', 'restart-recovery', 'toolchain', 'turn',
             'attachments', 'browser-pages', 'browser-preferences', 'ego', 'm2-capabilities',
             'page-store', 'pi', 'web-channel', 'web-execution', 'release-cli',
+            'bridge', 'gemini-host', 'gemini-discovery', 'ego-host-cli', 'ego-native', 'runner',
+            'control-runtime', 'control-ui', 'control-web', 'console', 'onboard', 'onboard-managed',
+            'stdio', 'user-service', 'portable', 'live-project', 'partial-acceptance', 'acceptance-matrix',
           ]) assert(suites.has(suite + '.test.ts'), 'Missing required suite: ' + suite)
           JS
       - run: pnpm build
@@ -68,9 +71,11 @@ jobs:
         run: |
           pnpm package
           pnpm verify:package
+          pnpm portable
+          pnpm verify:portable
           version=$(node -p "require('./package.json').version")
           cd release
-          sha256sum "gemux-$version.tgz" > SHA256SUMS
+          sha256sum "gemux-$version.tgz" "gemux-$version-portable.tar.gz" > SHA256SUMS
       - name: Retain the tested package for this commit
         if: github.event_name == 'push' && matrix.os == 'ubuntu-latest' && matrix.node == '24.x'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -78,6 +83,7 @@ jobs:
           name: gemux-${{ github.sha }}
           path: |
             release/gemux-*.tgz
+            release/gemux-*-portable.tar.gz
             release/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
@@ -148,7 +154,7 @@ jobs:
           const tracked = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' })
           for (const file of tracked.split('\0').filter(Boolean)) {
             assert(!/^(?:ARCHITECTURE\.md$|CONTRIBUTING\.md$|(?:docs|outputs|backups|work)\/)/i.test(file), 'Internal material in public tree')
-            assert(!/(^|\/)(?:consultation|upstream-notes|task-(?:mcp|web)-[^/]+)\/|\.(?:bundle|jsonl|xlsx|html)$/i.test(file), 'Unexpected private material')
+            assert(file === 'src/control-ui/index.html' || !/(^|\/)(?:consultation|upstream-notes|task-(?:mcp|web)-[^/]+)\/|\.(?:bundle|jsonl|xlsx|html)$/i.test(file), 'Unexpected private material')
             assert(!forbidden.test(file) && lstatSync(file).isFile(), 'Unexpected private file or link')
             const content = readFileSync(file, 'utf8')
             assert(!sensitive.some(pattern => pattern.test(content)), 'Potential credential or personal path in ' + file)

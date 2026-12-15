@@ -10,7 +10,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { Wake } from './browser/dispatcher.js'
 import { startDaemon } from './daemon.js'
-import { outputs } from './mcp/outputs.js'
+import { outputs, northResult } from './mcp/outputs.js'
 import { PathGuard } from './sandbox/path-guard.js'
 import { WorkspaceReader } from './sandbox/reader.js'
 import { version } from './version.js'
@@ -103,7 +103,7 @@ async function delegate(home: string, root: string, source: string) {
     const { items } = outputs.batch_read.parse(await south('batch_read', { turn_id, items: [{ path: 'test.ts' }] }))
     assert.equal(items[0].text, source)
     await south('submit_turn', { turn_id, operation_id: 'report', action: 'deliver', body: items[0].text })
-    const reply = outputs.delegate_turn.parse(await delivery)
+    const reply = northResult.parse(await delivery)
     assert.equal(reply.status, 'completed')
     assert(reply.delivery)
     assert.equal(reply.delivery.body, source)
