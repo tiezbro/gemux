@@ -1,7 +1,7 @@
 import { el, div, span, button, round, note, pill, info, unit, drill, field, panel, group, titleBar,
   symbol, select, toggle, star, steps, icon, segment } from './ui.js'
 import { promptGuide } from './prompts.js'
-import { getValue, modelPicker, appMention } from './settings.js'
+import { delegation, getValue, modelPicker, appMention } from './settings.js'
 
 const clients = [
   ['Codex', 'terminal', 'neutral', '用户级 MCP', 'codex'],
@@ -73,13 +73,48 @@ function remoteConnector(u, host) {
     }), 'refresh'))
 }
 
-function connectorCopy(u, back) {
+function hostCopy(u, expected, back, site) {
+  return event => {
+    if (!event.isTrusted) return
+    u.run(async () => {
+      const host = (await u.request('overview')).connections?.host
+      if (!host?.paired || host.local || !host.online || !host.canCopy || !host.copyChallenge || host.id !== expected.id) {
+        return u.help('浏览器电脑未就绪','请刷新设备并检查 Host 版本和配对，或使用一次性领取命令。')
+      }
+      const confirm = event => {
+        if (!event.isTrusted) return
+        u.run(async () => {
+          const { copied } = await u.request('device/copy', {device:host.id, challenge:host.copyChallenge, confirmed:true})
+          u.dialog(copied ? '已复制到浏览器电脑' : '未能确认复制', [
+            info('接收设备', host.name),
+            note(copied ? '请在这台电脑的 Gemini 官方页面粘贴，完成后清空剪贴板并核对全部操作权限。' : '请检查 Host 状态。'),
+          ], [button('返回', back),button('完成', u.close, null, 'btn main')], {parent:back})
+        })
+      }
+      u.dialog('复制到浏览器电脑？', [
+        info('接收设备',host.name), info('设备指纹',host.id), info('工具地址',site + '/mcp/••••••'),
+        note('确认后将覆盖上述设备的剪贴板。请先关闭剪贴板同步与历史记录。仅粘贴到 Gemini 官方页面。'),
+      ],[button('取消',back),button('确认复制',confirm,'copy','btn main')],{parent:back})
+    })
+  }
+}
+
+function connectorCopy(u, back, inline = false) {
   const { bridge, tunnel } = u.cfg.running
   const site = bridge?.public_origin || tunnel.public_url
   if (!site?.startsWith('https://')) return note('请先在服务主机配置固定 HTTPS 入口。')
   if (bridge?.public_origin && tunnel.public_url && bridge.public_origin !== tunnel.public_url) {
     return note('两个 HTTPS 入口不一致，请先在主机核对配置。')
   }
+  const host = u.data.connections?.host
+  const remote = host?.paired && !host.local
+  const target = remote ? host.name : '服务主机'
+  const action = handler => inline ? span('mcp-copy',
+    button('复制 MCP 链接',handler,'copy','btn small tint',{'aria-describedby':'mcp-tip'}),
+    el('span',{id:'mcp-tip',role:'tooltip'},site + '/mcp/••••••',el('br'), '复制到' + target + ' · 密钥已隐藏')) :
+    button('复制关联地址',handler,'copy','btn tint')
+  if (inline && remote && host.canCopy) return action(hostCopy(u,host,back,site))
+  if (inline && remote) return note('请使用下方的浏览器电脑领取方式，或检查 Host 版本和在线状态。')
   if (!u.session.localCopy) {
     if (u.data.connections?.host?.paired && !u.data.connections.host.local) return
     return note('在开发机本机复制，或先配对浏览器电脑。')
@@ -99,13 +134,13 @@ function connectorCopy(u, back) {
         })
       }
       u.dialog('复制到服务主机剪贴板？', [
-        info('HTTPS 入口', domain(site)),
+        info('HTTPS 入口', site + '/mcp/••••••'),
         note('完整地址包含密钥。确认后会覆盖服务主机的剪贴板，请先关闭剪贴板同步与历史记录。'),
         note('仅粘贴到 Gemini 官方关联窗口。请在一分钟内确认。'),
       ], [button('取消', back), button('确认复制', confirm, 'copy', 'btn main')], { parent: back })
     })
   }
-  return button('复制关联地址', prepare, 'copy', 'btn tint')
+  return action(prepare)
 }
 
 export function diagnose(u) {
@@ -149,7 +184,9 @@ function facts(u) {
     needsPairing ? '等待浏览器电脑发起配对' :
     u.data.executorIssue || (!online ? '尚未连接网页执行通道' :
     !tunnel ? 'HTTPS 入口需要核实' : !primaryLinked ? '等待首次原生工具领取' : '')
-  return { mode, host, network, online, remote, received, networkLabel, waiting, needsPairing, hostLabel, issue }
+  const geminiReady = !!(tunnel && primaryLinked)
+  const geminiLabel = !tunnel ? 'HTTPS 待核实' : geminiReady ? '已验证' : '待首次领取'
+  return { geminiReady, geminiLabel, mode, host, network, online, remote, received, networkLabel, waiting, needsPairing, hostLabel, issue }
 }
 
 function topology(u, f) {
@@ -164,7 +201,7 @@ function topology(u, f) {
       node('设备通信', f.remote ? 'Tailscale' : f.mode === 'local' ? '本机直连' : '宿主通道',
         f.remote ? f.networkLabel : f.hostLabel, icon('plug', 24), f.remote ? f.network.state === 'online' : f.online, () => networkInfo(u)), wire(),
       node('浏览器设备', f.host.name || 'Ego Lite', f.hostLabel, icon('screen', 24), f.online, () => browserInfo(u)), wire(),
-      node('云端工具', 'Gemini Web', u.data.tunnel ? 'HTTPS 已连通' : 'HTTPS 待核实', star(), u.data.tunnel, () => geminiInfo(u))),
+      node('云端工具', 'Gemini Web', f.geminiLabel, star(), f.geminiReady, () => geminiInfo(u))),
     div('path-return', span('', icon('left', 15), '原生 MCP 工具调用与响应')))
 }
 
@@ -246,15 +283,99 @@ function deviceInfo(u) {
 }
 
 function report(u) {
-  const f = facts(u)
-  u.dialog('部署报告', [
-    info('gemux 版本', u.data.version), info('管理入口', location.origin),
-    info('管理员', 'admin · 首登必须改密'), info('Agent 登记', u.cfg.running.upstream_agents.length),
-    info('开发机 Tailscale', f.networkLabel), info('gemux Host', f.hostLabel),
-    info('HTTPS 工具入口', u.data.tunnel ? '已连通' : '待核实'),
-    info('历史原生调用', linkage(u.data)), info('最近委派中的宿主收件', f.received.length),
-    note(f.issue || '请以原会话实际只读委派为准。通道正常不代表业务验证已通过。'),
-  ], [promptButton(u, 'repair'), button('完成', u.close, null, 'btn main')])
+  u.run(async () => {
+    const data = await u.request('deployment')
+    if (!u.session.authenticated) return
+    if (u.installing && data.verified) {
+      u.installing = false
+      history.replaceState(null, '', '?page=connect')
+      u.render()
+    }
+    const method = value => delegation.find(([key]) => key === value)?.[1] ?? '未核实'
+    const rows = [
+      ['管理入口', data.managementUrl],
+      ['访问条件', data.remote ? '连接对应的 Tailscale 私网' : '在开发机本机打开'],
+      ['管理员', 'admin · 使用本人设置的密码'],
+      ['gemux 版本', data.version],
+      ['运行状态', data.pendingRestart ? '等待重启' : data.paused ? '已暂停新委派' : '运行中'],
+      ['开发机 Tailscale', networkLabels[data.network] || '待核实'],
+      ['gemux Host', data.hostOnline ? '通道在线' : '未连接'],
+      ...(data.hostVersion ? [['配对时 Host 版本', data.hostVersion]] : []),
+      ['HTTPS 工具入口', data.tunnel ? '已连通' : '待核实'],
+      ['历史原生调用', linkage(data)],
+      ['新接入默认', method(data.defaultDelegation)],
+      ...data.agents.map(a => [a.id, [method(a.delegation), !a.enabled ? '未启用' : a.paused ? '已暂停' : '',
+        a.autoVerified ? '有自动委派收件记录' : '自动委派待验证'].filter(Boolean).join(' · ')]),
+      ['近期原生委派收件', data.verified ? '已观察到' : '待验证'],
+      ['近期宿主收件 / 确认终端展示', data.received + ' / ' + data.displayed],
+      ['上游 Token 用量', '未核实'],
+      ['日常使用', '自动委派可直接输入普通文本。手动委派按客户端指引操作。'],
+      ['调整方式', '连接 → Agent · 关闭 / 手动 / 自动'],
+      ['下一步', !data.hostOnline ? '检查 Host 和浏览器控制权' : !data.tunnel ? '检查 HTTPS 入口' :
+        !data.primaryLinked ? '核对 Gemini 关联并验证委派' : '在原会话核对测试文件和终端结果'],
+    ]
+    const text = ['gemux 部署报告', ...rows.map(([k,v]) => k + ' · ' + v)].join('\n')
+    const status = el('p', {role:'status',class:'note'})
+    const copy = async () => {
+      try { await navigator.clipboard.writeText(text); status.textContent = '已复制报告，请仅向受信人员分享。' }
+      catch {
+        const area = el('textarea',{readonly:true,rows:6,'aria-label':'部署报告文本'},text)
+        status.replaceChildren('请按 ⌘C 或 Ctrl+C 复制。',area)
+        area.focus()
+        area.select()
+      }
+    }
+    u.dialog('部署报告', [
+      el('a',{href:data.managementUrl,class:'btn main',target:'_blank',rel:'noopener noreferrer'},'打开 gemux 管理后台'),
+      ...rows.map(([k,v]) => info(k,v)),status,
+    ], [promptButton(u,'repair'),button('复制报告',copy,'copy'),button('完成',u.close,null,'btn main')])
+  })
+}
+
+// Installation is explicitly entered by the setup link. Normal outages never start it.
+function installation(u,f) {
+  if (!u.installing || u.data.setupComplete) return null
+  const verified = u.data.tasks.some(t => t.nativeReceived && t.delivery?.host_received)
+  const registered = u.hostSnapshot?.hosts?.some(h => h.status === 'managed' && !h.needsMigration &&
+    h.pluginEnabled !== false && u.cfg.running.upstream_agents.some(a => a.id === h.agent && a.enabled))
+  const stages = [
+    ['服务启动', !u.offline && !u.data.pendingRestart],
+    ['Agent', registered || verified],
+    ...(f.remote || f.network.funnel ? [['Tailscale', f.network.state === 'online' && (!f.remote || f.network.serve)]] : []),
+    ['浏览器通道', f.online],
+    ['Gemini MCP', f.geminiReady],
+    ['委派收件', verified],
+  ]
+  return div('card setup-indicators', stages.map(([label,ok]) =>
+    span('setup-node ' + (ok ? 'green' : 'orange'), icon(ok ? 'verified' : 'clock',17), label,
+      span('sr-only',ok ? '已验证' : '待配置或验证'))))
+}
+
+export function focusSetup(u) {
+  const key = u.setupFocus
+  if (!key || !u.session.authenticated || !u.data || !u.cfg || u.busy ||
+      document.querySelector('dialog[open]')) return
+  if (u.page === 'overview' && key === 'task') {
+    u.setupTasks ??= new Set(u.data.tasks.map(t => t.id))
+    const task = u.data.tasks.find(t => t.title.includes('probe.txt') &&
+      (!u.setupTasks.has(t.id) || t.status === 'active'))
+    if (!task || u.selected) return
+    u.setupFocus = null
+    u.choose(task.id)
+    return
+  }
+  if (u.page !== 'connect') return
+  u.setupFocus = null
+  if (key === 'report') {
+    u.installing = false
+    history.replaceState(null,'','?page=connect')
+    u.render()
+    return report(u)
+  }
+  const open = {host:deviceInfo,network:networkInfo,browser:browserInfo,gemini:geminiInfo,mcp:northInfo}
+  if (Object.hasOwn(open,key)) return open[key](u)
+  const target = key === 'agent' ? '.agent-default' : key === 'verify' ? '.connect-grid + .access-note' : null
+  if (target) document.querySelector(target)?.scrollIntoView({block:'center'})
 }
 
 export function connections(u) {
@@ -276,7 +397,7 @@ export function connections(u) {
   const mcp = panel(heading('Agent MCP', icon('terminal', 21), hasAgent ? '已登记' : '待配置', hasAgent), '',
     drill('本机通信', '仅限开发主机', cfg.running.upstream_agents.length + ' 个登记', () => northInfo(u), icon('plug')),
     drill('原会话收件', '最近委派记录', f.received.length + ' 份已确认', () => northInfo(u), icon('verified')))
-  const gemini = panel(heading('Gemini MCP', star(), data.tunnel ? 'HTTPS 已连通' : '待核实', data.tunnel), '',
+  const gemini = panel(heading('Gemini MCP', star(), f.geminiLabel, f.geminiReady), '',
     drill('HTTPS 入口', f.network.funnel ? 'Funnel 已配置' : null, data.tunnel ? '已连通' : '待核实', () => endpoint(u), icon('globe')),
     drill('自定义应用', server.app_mention, linkage(data), () => geminiInfo(u), icon('spark')),
     f.host.connectorClaim && remoteConnector(u, f.host))
@@ -287,6 +408,7 @@ export function connections(u) {
   return [
     div('titlebar', div('row connection-title', el('h1', { tabindex:'-1' }, '连接'), span('sub','Ego Lite 位置'), source),
       div('row actions', button('配置向导', () => promptGuide(u), 'wand'), button('检查连接', () => diagnose(u), 'refresh', 'btn main'))),
+    installation(u,f),
     topology(u, f),
     f.issue && div('card access-note issue-note', symbol('help','orange'), el('strong',{class:'grow'},f.issue),
       f.host.pending?.length || f.needsPairing ? button(f.needsPairing ? '连接设备' : '核对设备',
@@ -345,11 +467,15 @@ function geminiInfo(u) {
     info('当前提及名', u.cfg.running.server.app_mention),
     getValue(u, ['server', 'app_mention']) !== u.cfg.running.server.app_mention &&
       info('草稿提及名', getValue(u, ['server', 'app_mention'])),
-    steps(['在专用 Ego Lite 配置档中登录 Gemini，打开关联应用。', '添加自定义应用，粘贴专用 HTTPS 工具地址。确认域名、权限与操作清单后，由本人确认关联。',
+    steps(['在专用 Ego Lite 配置档中登录 Gemini，打开关联应用。',
+      div('mcp-step', span('', '添加自定义应用，粘贴专用 HTTPS 工具地址。核实域名和操作后，由本人确认关联。'),
+        connectorCopy(u, () => geminiInfo(u), true)),
+      div('permission-step', el('strong',{},'必做 · 核对全部操作权限'),
+        el('p',{},'关联应用 → Gemux → 可执行的操作 → 写入/删除。确认应用可信后，将整组设为「始终允许」，展开核对全部 9 项（以实际列表为准）。'),
+        span('hint','这会减少逐次授权提示，任务仍受 gemux 权限限制。若账号不提供该选项，请按官方提示逐项确认。')),
       '在新会话输入 @ 核对应用名称。最后从上游发起一次只读委派，核实原始工具记录和回传结果。']),
     info('关联状态', linkage(u.data)),
     remoteConnector(u, facts(u).host),
-    connectorCopy(u, () => geminiInfo(u)),
     note('一个连接器跨项目复用。通过 turn_id 路由当前任务，工具结果从原 MCP 调用返回。'),
   ], [button('关闭', u.close), button('修改提及名', () => appMention(u), null, 'btn main')])
 }
@@ -404,7 +530,7 @@ export function hostSummary({ agent, host, entry }, snapshot) {
     else if (agent.type === 'mcp') labels.push('仅 MCP 发现')
     else if (!agent.adapter) labels.push('缺少原生适配器')
     else if (host && agent.adapter !== (host === 'pi' || host === 'omp' ? 'pi' : 'stdio')) labels.push('适配器不匹配')
-    if (!agent.enabled || agent.delegation === 'off') labels.push('服务端已关闭')
+    if (!agent.enabled) labels.push('未启用接入')
     else if (agent.pause_new) labels.push('已暂停新委派')
   }
   const item = snapshot?.available && snapshot.hosts.find(x => x.host === host)
@@ -421,8 +547,7 @@ export function hostSummary({ agent, host, entry }, snapshot) {
     if (item?.status === 'invalid') labels.push('配置不可读')
   }
   if (item?.detected != null) labels.push(item.detected ? '已发现程序' : '未发现程序入口')
-  if (agent?.policy_source === 'host') labels.push('继承上游权限', '委派设置为' +
-    ({ manual: '手动', off: '关闭', auto: '自动' })[agent.delegation])
+  if (agent?.policy_source === 'host') labels.push('继承上游权限')
   return labels.join(' · ')
 }
 
@@ -622,9 +747,9 @@ function manage(u, row) {
   const inherited = agent.policy_source === 'host'
   u.dialog(name + ' · 接入管理', [
     info('宿主标识', agent.id),
-    unit(inherited ? 'Gemini Web 委派' : '委派方式', inherited ?
-      '选择自动后，普通新任务都由 gemux 处理。命令、补答和接管沿用原流程。' : '自动委派仍需项目和全局允许。', select('宿主委派方式',
-      [['off', '关闭'], ['manual', '手动'], ['auto', '自动']], read('delegation'), value => set('delegation', value))),
+    info('委派方式', delegation.find(([key]) => key === read('delegation'))?.[1]),
+    note(inherited ? '在连接页切换委派方式。自动委派处理普通文本，命令、补答和接管沿用原流程。' :
+      '在连接页切换委派方式。自动委派仍需项目和全局允许。'),
     inherited && info('权限来源', '继承当前工作树权限'),
     row.host && adapterHint(row.host, agent),
     row.host && drill('客户端配置', '用户级安装、精确移除与恢复。', '查看', () => hostSettings(u, row), symbol('plug')),
@@ -665,11 +790,28 @@ function agents(u) {
   const ordered = rows.sort((a,b) => Number(!!b.agent) - Number(!!a.agent))
   const visible = ordered.filter(r => r.agent || snapshot?.hosts.find(h => h.host === r.host)?.detected)
   const listing = visible.length ? visible : ordered
-  const present = row => unit(row.name, hostSummary(row, snapshot),
-      button(row.agent ? '管理' : '连接', () => manage(u, row), null, 'btn small' + (row.agent ? '' : ' tint'),
-        { 'aria-label': row.name + (row.agent ? ' 管理' : ' 连接') }),
+  const present = row => {
+    if (!row.agent) return unit(row.name, hostSummary(row, snapshot),
+      button('连接', () => manage(u, row), null, 'btn small tint', { 'aria-label': row.name + ' 连接' }),
       symbol(row.glyph, row.tone))
+    const path = ['upstream_agents', row.index, 'delegation']
+    const value = getValue(u, path)
+    const agent = { ...row.agent, enabled: getValue(u, ['upstream_agents', row.index, 'enabled']),
+      pause_new: getValue(u, ['upstream_agents', row.index, 'pause_new']) }
+    const legacy = getValue(u, ['server', 'delegation'])
+    const restriction = legacy === 'off' ? ' · 全局已关闭委派' :
+      value === 'auto' && agent.policy_source !== 'host' && legacy === 'manual' ? ' · 旧版全局策略限制为手动' : ''
+    const label = row.name + ' 设置'
+    return div('unit agent-mode', symbol(row.glyph, row.tone),
+      div('grow', span('label', row.name), span('hint', hostSummary({ ...row, agent }, snapshot), restriction,
+        value === 'auto' && (u.data.tasks.some(t => t.agent === agent.id && t.autoInput && t.nativeReceived) ? ' · 有自动委派收件记录' : ' · 自动委派待验证'))),
+      segment(row.name + ' 委派方式', delegation, value, mode => u.edit([[path, mode]])),
+      button('', () => manage(u, row), 'gear', 'agent-gear', { title: label, 'aria-label': label }))
+  }
+  const defaults = getValue(u, ['server', 'default_delegation'])
   return panel(div('between', el('h2', {}, 'Agent'), button('嗅探', sniff, 'search', 'link')), '',
+    div('between agent-default', span('sub', '新接入默认 · ', el('b', {}, delegation.find(([key]) => key === defaults)?.[1])),
+      button('去设置', () => { u.scope = ''; u.navigate('settings', 'general') }, 'right', 'link')),
     div('agent-list', listing.map(present)),
     div('between connection-foot', span('sub', configured.length + ' 个登记' + checked),
       button('批量接入', () => batchHosts(u), 'plus', 'link'),

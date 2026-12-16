@@ -162,11 +162,10 @@ button.unit:hover:not(:disabled) .label { color:var(--blue) }
 footer { margin-top:22px; font-size:13px; gap:8px }
 footer .link { color:var(--mut); font-size:13px }
 dialog {
-  color:var(--ink); background:var(--surface); border:1px solid var(--edge); width:min(490px,calc(100% - 28px));
+  color:var(--ink); background:var(--surface); border:1px solid var(--edge); --dialog-width:750px; width:min(var(--dialog-width),calc(100% - 28px));
   border-radius:28px; box-shadow:0 24px 72px #15243b30; padding:0; overflow:hidden;
 }
 dialog[open] { display:flex; flex-direction:column; max-height:calc(100dvh - 40px) }
-dialog.wide { width:min(690px,calc(100% - 28px)) }
 dialog::backdrop { background:rgba(22,29,48,.3); backdrop-filter:blur(3px) }
 .modal-head,.modal-foot { padding:16px 21px; flex-shrink:0; gap:12px }
 .modal-head { border-bottom:1px solid var(--line) }
@@ -334,7 +333,7 @@ progress::-moz-progress-bar { border-radius:6px; background:currentColor }
 .plan li.checked span:first-child { background:#12835f; border-color:transparent }
 .file { color:var(--mut); gap:9px; padding-block:5px }
 .tree-details { border-top:1px solid var(--line); padding-top:12px }
-#drawer[open] { margin:0 0 0 auto; max-height:100dvh; height:100dvh; width:min(495px,100%); border-radius:24px 0 0 24px }
+#drawer[open] { margin:0 0 0 auto; max-height:100dvh; height:100dvh; width:min(var(--dialog-width),100%); border-radius:24px 0 0 24px }
 
 /* Timeline columns are per physical tree. Missing times stay visibly unplotted. */
 .timeline { --column:218px; padding:14px 24px 17px }
@@ -540,8 +539,8 @@ progress::-moz-progress-bar { border-radius:6px; background:currentColor }
   .timeline .time-button.outside .bar { order:3; height:auto; max-width:100%; background:none }
   .legend .row { gap:8px; font-size:12px }
   .legend .row span { gap:4px }
-  dialog[open],dialog.wide[open],#drawer[open] {
-    width:100%; max-width:100%; margin:auto 0 0; height:auto; max-height:93dvh; border-radius:26px 26px 0 0;
+  dialog[open],#drawer[open] {
+    width:100%; max-width:var(--dialog-width); margin:auto 0 0; height:auto; max-height:93dvh; border-radius:26px 26px 0 0;
   }
   .modal-head,.detail-head { padding:14px 18px; gap:7px }
   .modal-body,.detail-body { padding:20px }
@@ -577,7 +576,7 @@ progress::-moz-progress-bar { border-radius:6px; background:currentColor }
   .detail-head .circle { width:32px; height:32px; min-height:32px }
 }
 @media(max-height:640px) and (orientation:landscape) {
-  dialog[open],dialog.wide[open],#drawer[open] { margin:auto; height:auto; max-height:96dvh; width:min(495px,calc(100% - 16px)); border-radius:22px }
+  dialog[open],#drawer[open] { margin:auto; height:auto; max-height:96dvh; width:min(var(--dialog-width),calc(100% - 16px)); border-radius:22px }
   .modal-head,.modal-foot,.detail-head { padding-block:9px }
   .modal-body,.detail-body { padding-block:12px }
 }
@@ -650,3 +649,50 @@ progress::-moz-progress-bar { border-radius:6px; background:currentColor }
   .connection-title>.segment .choice { padding-inline:9px }
   .path-return { margin-inline:0 }
 }
+
+/* Delegation controls share the ordinary settings draft. */
+.delegation-options,.delegation-all { display:flex; align-items:center; gap:10px }
+.delegation-options { flex-wrap:wrap }
+.delegation-all { min-height:44px; font-size:14px; gap:7px; cursor:pointer }
+.delegation-all input { margin:0 }
+.delegation-all:has(:checked) { color:var(--blue) }
+.unit:has(>.delegation-options) { flex-wrap:wrap }
+.unit:has(>.delegation-options) .grow { flex-basis:175px }
+.agent-default { background:var(--inset); padding:5px 14px; border-radius:16px; margin:8px 0 }
+.agent-default b { color:var(--blue) }
+.agent-mode { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto }
+.agent-gear { width:40px; height:40px; border-radius:50%; color:var(--mut) }
+.agent-gear:hover { color:var(--blue) }
+:is(.agent-mode,.delegation-options) .choice[aria-pressed=true] { background:var(--accent); color:white }
+:is(.agent-mode,.delegation-options) .choice[aria-pressed=true]:hover { background:#0059be }
+@media(max-width:1040px) {
+  .agent-mode { grid-template-columns:auto minmax(0,1fr) auto }
+  .agent-mode>.segment { grid-row:2; grid-column:2/-1; width:100% }
+  .agent-mode .choice { flex:1; min-height:36px; padding-inline:4px }
+  .agent-gear { grid-row:1; grid-column:3 }
+}
+@media(max-width:600px) {
+  .delegation-options { width:100%; gap:5px }
+  .agent-mode>.segment { grid-column:1/-1 }
+}
+
+.setup-indicators { display:flex; flex-wrap:wrap; align-items:center; padding:15px 22px; gap:12px; margin-bottom:16px }
+.setup-node { display:flex; align-items:center; gap:7px; font-size:13px; font-weight:550; background:none }
+.setup-node:not(:last-child) { flex:1 }
+.setup-node:not(:last-child)::after { content:""; flex:1; border-top:1px dashed var(--line); margin-left:5px }
+@media(max-width:780px) {
+  .setup-indicators { display:grid; grid-template-columns:repeat(2,1fr); padding-inline:16px }
+  .setup-node:not(:last-child)::after { display:none }
+}
+
+.mcp-step { display:flex; flex-direction:column; gap:10px; align-items:flex-start }
+.mcp-copy { display:inline-flex; position:relative; max-width:100% }
+.mcp-copy [role=tooltip] {
+  display:none; position:absolute; bottom:100%; left:0; z-index:2; padding:9px 12px;
+  border-radius:12px; background:var(--ink); color:var(--surface); box-shadow:var(--shadow);
+  width:min(265px,62vw); font-size:12px; line-height:1.6; overflow-wrap:anywhere
+}
+.mcp-copy:is(:hover,:focus-within) [role=tooltip] { display:block }
+.permission-step { background:var(--blueBg); padding:12px 14px; border-radius:13px; font-size:14px }
+.permission-step strong { color:var(--blue) }
+.permission-step p { margin-top:4px }

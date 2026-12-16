@@ -1,5 +1,6 @@
 import type { Config } from '../config/schema.js'
 import { answerListenerCheck } from '../hosts/listener-proof.js'
+import { answerReport } from '../hosts/report.js'
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { createServer as httpServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
@@ -22,6 +23,7 @@ export interface PrivateGateway {
 
 interface Settings {
   stateDir: string
+  report?: {config: () => Config; read: () => Promise<unknown>}
   api: Hono
   status: () => object | Promise<object>
   lan?: LanSettings
@@ -67,6 +69,10 @@ function application(options: Settings, auth: Awaited<ReturnType<typeof openSess
   app.get('/', async c => c.html(await readFile(assetPath('index.html'), 'utf8')))
   const lan = options.lan
   const loginUrl = mode === 'lan' && lan ? 'https://' + (lan.host ?? lan.bind) + ':' + lan.tls_port + '/' : undefined
+  const report = options.report
+  if (mode === 'loopback' && report) {
+    app.get('/console-api/report', c => answerReport(c.env.incoming, report.config(), options.stateDir, report.read))
+  }
   sessions(app, mode, auth, options.status, loginUrl, mode === 'loopback' ? options.connector : undefined)
   if (mode !== 'lan') app.route('/console-api', options.api)
   return app

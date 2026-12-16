@@ -1,6 +1,6 @@
 # Operating gemux
 
-Use the [v0.3.0 downloads](https://github.com/tiezbro/gemux/releases/tag/v0.3.0) with this guide. Check `node dist/cli.js --help` and the Host's `--help` for the commands below. If you only have access to one machine, give the [browser prompt](../README.md#browser-prompt) to an agent on the other computer.
+Use the [v0.3.1 downloads](https://github.com/tiezbro/gemux/releases/tag/v0.3.1) with this guide. Check `node dist/cli.js --help` and the Host's `--help` for the commands below. If you only have access to one machine, give the [browser prompt](../README.md#browser-prompt) to an agent on the other computer.
 
 Use Git and Node.js 22.5+ on the development machine. The CLI enables SQLite when needed. For the Host scripts and Hermes, use a runtime that can import `node:sqlite` without a flag, such as Node.js 24. A standalone Host archive includes its own runtime. Start with a dedicated directory outside any working tree. Verify the release checksums before unpacking. From the unpacked portable directory, run the commands below. The npm package provides the same CLI as `gemux`.
 
@@ -37,13 +37,32 @@ Alternatively, before initialization, the owner can enter the original private `
 
 After setup, use **Settings → Change password** (设置 → 修改密码) with the current password. The change takes effect immediately, renews the current session and invalidates other browsers. Project configuration and MCP credentials are independent of this password.
 
+## Deployment report
+
+After starting gemux on the development machine, run the following with the **same** configuration and state as the running service.
+
+```sh
+home="$HOME/.gemux-local"
+gemux --report --config "$home/gemux.yaml" --env-file "$home/credentials.env" --state-dir "$home/state"
+```
+
+An installing agent should start with a visible checklist and finish with a report in the original session even when setup stops early. Include a clickable management link, required access, component versions, selected agent modes, available checks and the next action. On the same computer use the loopback console. On another computer use the private Serve origin while connected to the same tailnet. Never give out the public MCP address as a management link. If the browser cannot reach the console, say which check failed.
+
+Check the JSON field `daemon` first. An `unconfirmed` result gives only a configured address and suggested checks. For an online service, `primaryLinked` reflects a native claim observed in this process or a confirmed native delivery in the ledger. The `verified` and per-agent `autoVerified` flags summarize native receipts among recent delegations. Verify the actual answer, terminal output and upstream token usage separately.
+
+For guided setup, append `/?page=connect&setup=1&focus=agent` to the management origin. Other connection targets include `mcp`, `network`, `host`, `browser`, `gemini` and `verify`. Open `/?page=overview&setup=1&focus=task` before sending the isolated probe.txt request, then `/?page=connect&focus=report` for the final report. The indicators disappear automatically after a native delivery is acknowledged, even on old setup links. Leave `setup=1` out of the everyday link.
+
 ## Browser and connector
 
 Use Task mode. The default model is Neon. Pick Auto, Carbon or Hydrogen explicitly if needed. Dispatch stops if the selected model cannot be verified. Before upgrading, remove `thinking` and `allow_chat_fallback` from all web settings. Omit `mode` or set it to `task`. Remove selectors for the retired modes. Existing Chat records stay in history. Use a fresh binding for new work.
 
-Keep the public proxy limited to the exact connector hostname and the path pattern `^/mcp/[0-9a-f]{64}$` on the loopback data listener. Return 404 for everything else. Never forward the whole port range. The default generated configuration uses a paired browser host. On a desktop, use the authenticated loopback console's local clipboard action to prepare the private connector address. For a headless deployment, pair the browser computer first and use the [one-time transfer](#remote-app-association) there. Do not share it in a chat.
+Keep the public proxy limited to the exact connector hostname and the path pattern `^/mcp/[0-9a-f]{64}$` on the loopback data listener. Return 404 for everything else. Never forward the whole port range. The default generated configuration uses a paired browser host. On a desktop, use the authenticated loopback console's local clipboard action to prepare the private connector address. For a headless deployment, pair the browser computer first and use [Copy MCP link](#remote-app-association) to write to its clipboard. Do not share it in a chat.
 
-Sign in to the dedicated Ego Lite space yourself, associate the custom Gemini app and review provider permissions. Set `server.app_mention` to the exact displayed name, including the leading @. Use a fresh, empty Gemini page with no outstanding drafts as the host anchor. Choose either [private remote pairing](#remote-development) or the loopback method below.
+Sign in to the dedicated Ego Lite space yourself, associate the custom Gemini app and review [operation permissions](#operation-permissions). Set `server.app_mention` to the exact displayed name, including the leading @. Use a fresh, empty Gemini page with no outstanding drafts as the host anchor. Choose either [private remote pairing](#remote-development) or the loopback method below.
+
+### Operation permissions
+
+For unattended use, open [Gemini Connected apps](https://gemini.google.com/apps) → Gemux → Actions. Verify the server domain and review all tools. Only for the trusted gemux app, personally set **Write/Delete** to **Always allow** and expand the group to check every entry (currently nine). This reduces confirmation prompts, including for edits and approved commands. It does not expand task or worktree permissions. If Gemini requires additional confirmations, approve them yourself and keep unattended operation marked unverified. An agent should never grant these permissions on your behalf.
 
 ### Loopback pairing
 
@@ -136,7 +155,11 @@ After pairing, `auto` reuses the recorded origin. Before replacing a Host, settl
 
 ### Remote app association
 
-If the same Gemini app is already linked, keep it. Otherwise, on the paired computer, disable clipboard history and synchronization and open the official Gemini app settings in Ego Lite. After installing the remote user service, run `"$HOME/.local/bin/gemux-host-connector"` from any directory. The managed command uses that device’s private pairing file. If you only paired the device without installing the service, use `bin/gemux-host-connector --key "$key"` from the standalone package directory, or `node scripts/host-connector.mjs --key "$key"` from the full package. The Host requests a single transfer for 60 seconds. In **Connections → Gemini MCP** match the device and request ID before approving. Only the requesting Host process can redeem this approval. Wait for the Host's copy confirmation, paste directly into Gemini, review the requested permissions, authorize the app yourself and clear the clipboard. Do not give clipboard contents to an agent.
+If the same Gemini app is already linked, keep it. Otherwise, on the paired computer, disable clipboard history and synchronization and open the official Gemini app settings in Ego Lite. In **Connections → Gemini MCP → Custom app**, hover over **Copy MCP link** in step 2 to inspect the masked details. Click and confirm the intended paired computer. Wait for the online Host to copy the address on that computer. Paste it only into Gemini, clear the clipboard and review [operation permissions](#operation-permissions).
+
+Update both gemux and Host to v0.3.1 for direct remote copy. If the request times out, check the receiving computer before requesting another copy. The console shows a masked path and reports success only after the Host acknowledges the clipboard write.
+
+**Command fallback** · If direct copying is unavailable after installing the remote user service, run `"$HOME/.local/bin/gemux-host-connector"` from any directory. The managed command uses that device’s private pairing file. If you only paired the device without installing the service, use `bin/gemux-host-connector --key "$key"` from the standalone package directory, or `node scripts/host-connector.mjs --key "$key"` from the full package. The Host requests a single transfer for 60 seconds. In **Connections → Gemini MCP** match the device and request ID before approving. Only the requesting Host process can redeem this approval. Wait for the Host's copy confirmation, paste directly into Gemini, review the requested permissions, authorize the app yourself and clear the clipboard. Do not give clipboard contents to an agent.
 
 A lost reply, expiry, revocation or configuration change requires a fresh request. Approval alone does not prove that the address was copied or the app was linked. Test a read-only delegation in an isolated worktree and confirm the result in the original session.
 
@@ -150,6 +173,8 @@ pnpm host:verify --node-archive "$NODE_ARCHIVE" --node-sha256 "$NODE_SHA256" --o
 ```
 
 ## Register OMP or Hermes
+
+The example below explicitly selects manual delegation. Choose `auto` for automatic delegation or `off` to disable new delegations. New installs default to automatic delegation.
 
 The initial `--init` configuration has a workspace named `project`. On new installations `--agent omp` or `--agent hermes` registers the selected adapter with its own credential. Skip that entry below. Back up the configuration before editing. Append the entries you need to the existing `upstream_agents` list in the private YAML file. Keep unrelated entries. Give each adapter its own token in the private environment file. Generate at least 32 random bytes per token locally, use hexadecimal encoding and keep both files owner-only. Never put token values in YAML or in chat.
 
@@ -181,6 +206,12 @@ gemux --config "$home/gemux.yaml" --env-file "$home/credentials.env" --onboard h
 Apply only the selected client changes after reviewing the preview. Reload the OMP extension or enable the Hermes plugin and reload the local gateway. See [OMP](./omp/README.md) and [Hermes](./hermes/README.md). To test the paired browser host from a global npm installation, run the pairing commands from `$(npm root -g)/@tiezbro/gemux`. With a portable installation, use the unpacked directory. Keep that directory available to the host.
 
 ## Host integration and delivery
+
+**Settings → General** changes the default for future connections. To change existing agents too, check **Apply to all**, then select a mode and preview the changes. Choosing a mode without checking the box leaves all existing agents alone. Change one agent under **Connections → Agent**. Use the global pause to stop new work temporarily.
+
+When editing YAML directly, `server.default_delegation` supplies the mode for an agent with no explicit `delegation`. The console preserves existing values when changing that default. Before changing the YAML default manually, give existing agents explicit modes if you want them to stay unchanged. Older files without the new field default to manual for missing modes. The existing `server.delegation` and workspace policies still constrain access.
+
+Verify automatic delegation by sending plain text through an eligible input in a disposable worktree with read-only permissions. Request the first line of a new random file, keeping the value out of the prompt. Check the trigger, claim, read, submission and original session receipt. Confirm terminal output separately and record upstream token usage only with supporting evidence. A successful manual command cannot establish automatic delegation.
 
 Use [host setup](stdio/README.md), [Pi commands](pi/README.md), [Oh My Pi](omp/README.md) or [Hermes](hermes/README.md). Model-initiated dispatch requires automatic delegation to be enabled for the relevant scope. Use a persistent host session for manual dispatch. Verify a read of a synthetic file first, then test a reversible change and the registered checks in that same tree. Retain the original delegation ID for recovery. Use `createPiNorth().setArchived(actor, delegationId, archived)` only on a trusted host lifecycle event. Losing a connection does not imply archival.
 

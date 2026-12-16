@@ -1,6 +1,8 @@
 import { parseArgs } from 'node:util'
 import { resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
+import { deploymentReport } from './hosts/report.js'
+import { load } from './config/file.js'
 import { verifyListener } from './hosts/listener-proof.js'
 import { applyNetwork } from './hosts/network-apply.js'
 import { bootstrap } from './hosts/bootstrap.js'
@@ -20,6 +22,8 @@ import { version } from './version.js'
 
 const usage = [
   'Usage: gemux --config FILE --state-dir DIR [--env-file FILE] [--browser-check | --browser-login]',
+  '       gemux --report --config FILE --state-dir DIR [--env-file FILE]',
+  '       Read the deployment report. Offline results show the configured management URL without claiming connectivity.',
   '       gemux --setup DIR --project ROOT --agent omp|hermes [--apply REVISION]',
   '              [--private-origin HTTPS_ORIGIN] [--public-origin HTTPS_ORIGIN] [--verify RELATIVE_NODE_SCRIPT]',
   '       Preview first. Apply only the returned revision to register the selected client.',
@@ -77,6 +81,7 @@ try {
       init: {type:'string'}, project:{type:'string'}, 'public-origin':{type:'string'}, verify:{type:'string'},
       'private-origin': { type: 'string' },
       setup: { type: 'string' }, 'network-apply': { type: 'string' },
+      report: {type:'boolean'},
       'network-plan': { type: 'boolean' },
       'host-hook': { type: 'string' },
       stdio: { type: 'string' }, onboard: { type: 'string' }, agent: { type: 'string' },
@@ -90,7 +95,15 @@ try {
       'self-test': { type: 'boolean' },
     },
   })
-  if (values.version) {
+  if (values.report) {
+    if (!values.config || !values['state-dir'] || values['env-file'] === '' ||
+        Object.keys(values).some(k => !['report','config','state-dir','env-file'].includes(k))) {
+      throw problem('INVALID_REQUEST')
+    }
+    const stateDir = resolve(values['state-dir'])
+    const { config } = await load(resolve(values.config), {stateDir, envFile:values['env-file']})
+    console.log(JSON.stringify(await deploymentReport(config, stateDir)))
+  } else if (values.version) {
     console.log(version)
   } else if (values.help) {
     console.log(usage)

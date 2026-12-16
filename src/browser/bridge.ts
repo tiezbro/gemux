@@ -43,8 +43,9 @@ const chat = { ...page, chatId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) }
 const message = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('connector-request'), ...host }),
   z.strictObject({ op: z.literal('connector-claim'), ...host, id: z.string().regex(/^[a-f0-9]{24}$/) }),
+  z.strictObject({ op:z.literal('clipboard-result'), ...host, id:z.string().regex(/^[a-f0-9]{24}$/), copied:z.boolean() }),
   z.strictObject({ op: z.literal('blocked'), ...host, reason: z.enum(hostBlocks) }),
-  z.strictObject({ op: z.literal('poll'), ...host, tabLimit: z.int().min(1).max(4096).optional() }),
+  z.strictObject({ op: z.literal('poll'), ...host, clipboard:z.literal(true).optional(), tabLimit: z.int().min(1).max(4096).optional() }),
   z.strictObject({ op: z.literal('arm'), ...page }),
   z.strictObject({ op: z.literal('archived'), ...host, bindingIds: z.array(stage.binding_id).max(512), tabs: z.int().min(0).max(4096).optional() }),
   z.strictObject({ op: z.literal('confirm'), ...chat, mode: z.literal('task').optional() }),
@@ -103,6 +104,19 @@ export class HostBridge implements TurnDispatcher {
     for (const n of [options.capacity, options.maxTabs]) {
       if (n !== undefined && (!Number.isSafeInteger(n) || n < 1)) throw problem('INVALID_CAPACITY')
     }
+  }
+
+  private acceptsClipboard = false
+  get copyChallenge() {
+    const device = this.devices?.current
+    if (this.connected && this.acceptsClipboard && this.channel && device && !device.local)
+      return this.connector?.challenge(this.channel,device.id)
+  }
+
+  async copyConnector(device: string, challenge: string) {
+    if (!this.channel || !this.connector || this.devices?.current?.id !== device || this.copyChallenge !== challenge)
+      throw problem('CONNECTOR_UNAVAILABLE')
+    return this.connector.copy(this.channel,device,challenge)
   }
 
   private connector?: ConnectorClaim
@@ -253,6 +267,8 @@ export class HostBridge implements TurnDispatcher {
       this.channel = undefined
       this.managedTabs = undefined
       this.hostLimit = undefined
+      this.acceptsClipboard = false
+      this.connector?.cancelResident()
       for (const flight of this.live.values()) this.lose(flight, 'DISPATCH_FAILED')
     }
   }
@@ -291,7 +307,7 @@ export class HostBridge implements TurnDispatcher {
       this.live.get(flight.job.stage_id) === flight && Date.now() < flight.wake.deadline
   }
 
-  private poll(channel: string, tabLimit?: number) {
+  private poll(channel: string, tabLimit?: number, clipboardKey?: string) {
     if (this.channel && this.channel !== channel) throw problem('BRIDGE_IN_USE')
     const first = !this.channel
     this.lastBlock = undefined
@@ -299,6 +315,12 @@ export class HostBridge implements TurnDispatcher {
     this.channel = channel
     if (tabLimit !== undefined) this.hostLimit = tabLimit
     if (first) this.options.onConnect?.()
+    this.acceptsClipboard = !!clipboardKey
+    if (clipboardKey) {
+      const device = this.devices?.current
+      const copy = device && !device.local && this.connector?.dispatch(channel,device.id,clipboardKey)
+      if (copy) return copy
+    }
     for (const flight of this.live.values()) {
       if (flight.channel || flight.lost || Date.now() >= flight.wake.deadline) continue
       flight.channel = channel
@@ -327,7 +349,12 @@ export class HostBridge implements TurnDispatcher {
       this.expire()
       return
     }
-    if (msg.op === 'poll') return this.poll(msg.channel, msg.tabLimit)
+    if (msg.op === 'poll') return this.poll(msg.channel, msg.tabLimit, msg.clipboard && remoteKey)
+    if (msg.op === 'clipboard-result') {
+      const device = this.devices?.current
+      if (!remoteKey || !device || device.local || !this.connector || msg.channel !== this.channel) throw problem('FORBIDDEN')
+      return this.connector.acknowledge(msg.channel,device.id,msg.id,msg.copied)
+    }
     if (msg.op === 'archived') {
       if (msg.channel !== this.channel) throw problem('FORBIDDEN')
       this.seen = Date.now()

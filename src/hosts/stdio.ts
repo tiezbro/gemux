@@ -14,7 +14,7 @@ import { problem, type Agent, type Config } from '../config/schema.js'
 import { id, northInputs, type NorthInputs } from '../mcp/contracts.js'
 import { outputs, outputSchema } from '../mcp/outputs.js'
 import { publicResult, toolError } from '../mcp/results.js'
-import { version } from '../version.js'
+import { serverInfo } from '../mcp/server-info.js'
 import { evidence } from './native.js'
 import { createPiNorth, NorthRefusal } from './pi-client.js'
 import { registerPi, type PiExtension } from './pi.js'
@@ -137,7 +137,7 @@ export async function runStdioHost(options: HostConnection & { testLoopbackUrl?:
   })) : tools
   const cwd = await realpath(process.cwd())
   const original = await stat(cwd, { bigint: true })
-  const server = new Server({ name: 'gemux', version }, { capabilities: { tools: {} } })
+  const server = new Server(serverInfo('gemux'), { capabilities: { tools: {} } })
   let initialized = false
   server.oninitialized = () => { initialized = true }
   function checkReady() {

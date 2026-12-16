@@ -76,6 +76,7 @@ function describe(row: Task) {
     started_at: row.started_at, finished_at: row.finished_at, writer: row.writer,
     tree_id: row.tree_id.slice(0, 16), tree_writer: row.tree_writer,
     agent, workspace, branch, mode, error: data.error?.code,
+    autoInput: data.autoInput, nativeReceived: data.nativeReceived,
     web: web && recordedWeb(web),
     delivery: delivery && { source: delivery.source, bytes: delivery.bytes,
       host_received: delivery.host_received, displayed: delivery.displayed },
@@ -180,6 +181,39 @@ function diagnostics({ config, store, runtime, tunnel }: ConsoleOptions) {
   ] }
 }
 
+// Shared by the authenticated console and the signed loopback request.
+// Evidence covers the recent ledger only. Never infer terminal display or token use.
+export async function deploymentSummary(options: ConsoleOptions) {
+  const {config,store,bridge} = options
+  const status = await options.network?.().catch(() => undefined)
+  const cfg = config.current
+  const privateUrl = cfg.bridge?.private_origin
+  const live = options.runtime?.()
+  const rows = store.recentDelegations()
+  const received = rows.filter(r => r.data.delivery?.host_received)
+  const native = received.filter(r => r.status === 'completed' && r.data.nativeReceived)
+  const agents = cfg.upstream_agents.map(a => ({
+    id:a.id, enabled:a.enabled, delegation:a.delegation, paused:a.pause_new,
+    autoVerified:native.some(r => r.data.agent === a.id && r.data.autoInput),
+  }))
+  return sanitize({
+    version, administrator:'admin', access:privateUrl ? 'tailnet' : 'local', managementUrl:privateUrl ?? 'http://127.0.0.1:' + cfg.server.control_port + '/',
+    remote:!!privateUrl, network:status?.state ?? 'unknown', serve:status?.serve,
+    hostOnline:!!(live?.web && live.executor), hostVersion:bridge?.devices?.current?.version,
+    tunnel:!managedIssue(config,live?.tunnelProcess) && !!options.tunnel?.online,
+    primaryLinked:!!live?.primaryLinked, paused:config.paused || cfg.server.pause_new,
+    pendingRestart:config.pendingRestart, agents, defaultDelegation:cfg.server.default_delegation ?? 'manual',
+    received:received.length, displayed:received.filter(r => r.data.delivery?.displayed).length,
+    verified:native.length > 0,
+    next:['check_management_access',
+      ...(!live?.executor ? ['check_browser_host'] : []),
+      ...(!options.tunnel?.online ? ['check_https'] : []),
+      ...(!live?.primaryLinked ? ['check_app_and_claim'] : []),
+      ...(native.length ? [] : ['verify_readonly_delegation']),
+      'compare_probe_and_original_terminal'],
+  },cfg)
+}
+
 /** Mounted only behind the console's session check, origin check and CSRF guard. */
 export function createConsoleApi(options: ConsoleOptions) {
   const app = new Hono()
@@ -200,6 +234,7 @@ export function createConsoleApi(options: ConsoleOptions) {
   function connections() {
     const bridge = options.bridge
     const snapshot = bridge?.devices
+    const copyChallenge = bridge?.copyChallenge
     const remote = !!config.current.bridge?.private_origin
     return {
       mode: snapshot?.current?.local || config.current.egolite.launch === 'start' ? 'local' : remote ? 'remote' : 'unknown',
@@ -207,7 +242,7 @@ export function createConsoleApi(options: ConsoleOptions) {
       network: checkedAt && Date.now() - checkedAt < 90_000 ? network : {state:'unknown'},
       checkedAt: checkedAt || undefined,
       host: {
-        connectorClaim: connector.view(),
+        connectorClaim: connector.view(), canCopy:!!copyChallenge, copyChallenge,
         legacy: snapshot?.legacy, ...snapshot?.current, paired: !!snapshot?.current, online: bridge?.connected ?? runtime?.().web ?? false,
         seen: bridge?.lastHeartbeat, pending: snapshot?.pending ?? [], issue: bridge?.blockReason,
       },
@@ -237,6 +272,15 @@ export function createConsoleApi(options: ConsoleOptions) {
   app.get('/hosts', async c => {
     const [hosts] = await Promise.all([onboarding ? discoverHosts(hostOptions()) : [], readNetwork()])
     return c.json(clean({available: !!onboarding, hosts, connections: options.network ? connections() : undefined}))
+  })
+  app.post('/device/copy', async c => {
+    const { device, challenge } = z.strictObject({
+      device:z.string().regex(/^[a-f0-9]{16}$/), challenge:z.string().regex(/^[a-f0-9]{24}$/), confirmed:z.literal(true),
+    }).parse(await c.req.json())
+    if (!options.bridge) return c.json({error:'CONNECTOR_UNAVAILABLE'},409)
+    const copied = await options.bridge.copyConnector(device,challenge)
+    if (copied === undefined) return c.json({error:'CONNECTOR_UNCONFIRMED'},409)
+    return copied ? c.json({copied}) : c.json({error:'CONNECTOR_COPY_FAILED'},409)
   })
   app.post('/device/connector', async c => {
     const { id, device } = z.strictObject({
@@ -286,13 +330,14 @@ export function createConsoleApi(options: ConsoleOptions) {
     app.post('/config/' + name, async c =>
       c.json(clean(await editSettings(config, name, await c.req.json(), store.recentSessions()))))
   }
+  app.get('/deployment', async c => c.json(await deploymentSummary(options)))
   app.get('/overview', async c => {
     const system = publicStatus(options)
     const live = runtime?.()
     const issue = managedIssue(config, live?.tunnelProcess)
     if (!issue) void options.tunnel?.check()
     const payload = {
-      ...system, connections: clean(connections()), executor: system.connected, memory: system.memoryBytes, web: !!live?.web,
+      ...system, setupComplete:engine.setupComplete, connections: clean(connections()), executor: system.connected, memory: system.memoryBytes, web: !!live?.web,
       executorIssue: !system.connected && live?.blockReason ? hostNotices[live.blockReason] : undefined,
       tunnel: !issue && !!options.tunnel?.online, tunnelProcess: live?.tunnelProcess,
       tabs: live?.tabs, concurrency: live?.concurrency,

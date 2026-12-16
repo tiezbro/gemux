@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { resolveWebPreferences } from '../src/browser/preferences.js'
 
 // Exercise the browser modules themselves without a DOM, provider or daemon.
-const { webOptions, edit, getValue, modelLabel } = await import('../src/control-ui/settings.js' as string)
+const { webOptions, edit, getValue, modelLabel, delegationChanges } = await import('../src/control-ui/settings.js' as string)
 const { matchingTasks, interval, taskStatus } = await import('../src/control-ui/overview.js' as string)
 
 function control() {
@@ -92,4 +92,23 @@ it('shares case-insensitive search and waiting/ended filters without calling a h
   expect(ids('active')).toEqual(['a'])
   expect(ids('wait')).toEqual(['b', 'c'])
   expect(ids('done')).toEqual(['d'])
+})
+
+it('only applies the selected default to existing agents on explicit bulk selection, even for the same default', () => {
+  const u = { edits: new Map(), cfg: { config: {
+    server: { default_delegation: 'auto' },
+    upstream_agents: [{ delegation: 'auto' }, { delegation: 'off', enabled: false }],
+  } } }
+  const path = ['server', 'default_delegation']
+  edit(u, delegationChanges(u, 'manual'))
+  expect([...u.edits.values()]).toEqual([{ path, value: 'manual' }])
+  edit(u, delegationChanges(u, 'manual', true))
+  expect([...u.edits.values()]).toEqual([
+    { path, value: 'manual' },
+    { path: ['upstream_agents', 0, 'delegation'], value: 'manual' },
+    { path: ['upstream_agents', 1, 'delegation'], value: 'manual' },
+  ])
+  edit(u, delegationChanges(u, 'auto', false))
+  expect(getValue(u, path)).toBe('auto')
+  expect(getValue(u, ['upstream_agents', 0, 'delegation'])).toBe('manual')
 })

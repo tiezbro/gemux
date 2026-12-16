@@ -31,6 +31,8 @@ type Row = Delegation<JobData>
 type Ledger = Store<JobData, TurnData>
 
 export interface JobData {
+  autoInput?: boolean
+  nativeReceived?: boolean
   agent?: string
   branch?: string
   owner: Wake['role'] | 'upstream'
@@ -129,6 +131,10 @@ export class Engine implements ToolHost {
     this.store = options.store
     reconcileStartup(this.store)
     for (const row of this.store.delegations()) {
+      // Recover the installation milestone independently of current network health
+      // and the console's 200 most recent jobs. Older records lack nativeReceived.
+      if (!this.receivedNative && row.status === 'completed' && row.data.delivery?.host_received &&
+          (row.data.nativeReceived ?? this.nativeDelivery(row))) this.receivedNative = true
       if (!['completed', 'failed', 'cancelled'].includes(row.status)) {
         this.order.set(row.delegation_id, row.data.scope ? row.binding_id : row.data.identity)
       }
@@ -150,7 +156,14 @@ export class Engine implements ToolHost {
   }
 
   private observedClaim = false
-  get primaryLinked() { return this.observedClaim }
+  private receivedNative = false
+  get setupComplete() { return this.receivedNative }
+  get primaryLinked() { return this.observedClaim || this.receivedNative }
+
+  private nativeDelivery(row: {delegation_id:string; data:JobData}) {
+    return !row.data.handoff && row.data.owner !== 'upstream' &&
+      this.store.turns(row.delegation_id).some(t => t.status === 'done' && t.data.native_delivery && t.data.claimed)
+  }
 
   private get webEnabled() {
     return !!(this.options.dispatcher?.nativeCall || this.options.dispatcher?.resolveExecutor)
@@ -300,17 +313,20 @@ export class Engine implements ToolHost {
         const id = input.delegation_id
         const original = this.owned(actor, id, false, input)
         await this.checkRoute(actor, original)
-        return this.store.transaction(() => {
+        const saved = this.store.transaction(() => {
           const row = this.owned(actor, id, false, input)
           const delivery = row.data.delivery
           if (row.status !== 'completed' || !delivery || input.receipt_sha256 !== delivery.sha256) throw fault('FORBIDDEN')
           verifyReceipt(delivery)
-          if (delivery.host_received && (!input.displayed || delivery.displayed)) return snapshot(row)
+          if (delivery.host_received && (!input.displayed || delivery.displayed)) return row
           const updated = { ...delivery, host_received: true, displayed: delivery.displayed || !!input.displayed }
-          const saved = this.store.updateDelegation(id, row.version, {data:{...row.data, delivery: updated}})
+          const nativeReceived = this.nativeDelivery(row)
+          const saved = this.store.updateDelegation(id, row.version, {data:{...row.data, delivery: updated, nativeReceived}})
           this.store.audit({ delegation_id: id, kind: 'host_receipt', data: { displayed: updated.displayed } })
-          return snapshot(saved)
+          return saved
         })
+        if (saved.data.nativeReceived) this.receivedNative = true
+        return snapshot(saved)
       }
       if (input.action === 'resume') {
         return (await this.ordered(() => this.resume(actor, input, signal))).answer
@@ -561,6 +577,7 @@ export class Engine implements ToolHost {
           delegation_id: id, binding_id, caller, signature: original,
           data: {
             authority: this.authority(actor), progress: { plan: request.plan },
+            autoInput: actor.trigger === 'auto',
             agent: actor.agent, branch: route.branch && sanitize(route.branch, this.options.config.current),
             owner: scope ? 'reviewer' : 'developer', next_action: 'none',
             identity, session, workspace, mode, request, scope, web,

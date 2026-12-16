@@ -1,6 +1,6 @@
 import { el, div, span, button, round, field, note, pill, symbol, info, unit, drill,
   panel, group, segment, toggle, select, titleBar } from './ui.js'
-import { setup } from './connections.js'
+import { clientRows, setup } from './connections.js'
 
 const sections = [
   ['general', '常用设置', 'preferences', 'blue'],
@@ -10,7 +10,7 @@ const sections = [
   ['browser', '浏览器与资源', 'screen', 'blue'],
   ['advanced', '高级设置', 'settings', 'neutral'],
 ]
-const delegation = [['off', '关闭'], ['manual', '手动'], ['auto', '自动']]
+export const delegation = [['off', '关闭'], ['manual', '手动'], ['auto', '自动']]
 const audits = [['off', '关闭'], ['advisory', '建议'], ['required', '强制']]
 const looks = [['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']]
 const models = [['neon', 'Neon'], ['auto', 'Auto'], ['carbon', 'Carbon'], ['hydrogen', 'Hydrogen']]
@@ -160,6 +160,7 @@ export function configPreview(u, backup) {
   }
   const discard = () => {
     u.edits.clear()
+    u.applyToAll = false
     u.setup = null
     u.stale = false
     u.close()
@@ -196,6 +197,7 @@ export function configPreview(u, backup) {
       u.setup = null
       u.diagnostics = null
       u.edits.clear()
+      u.applyToAll = false
       u.stale = false
       u.close()
       u.render()
@@ -227,6 +229,7 @@ function fieldName(u, path) {
 
 function effect(u, path, restart, after) {
   if (restart) return '重启服务后读取'
+  if (path[0] === 'server' && path[1] === 'default_delegation') return '仅设定新接入 Agent 的默认值。已有 Agent 的变更会逐项列出。'
   if (path.includes('web')) return '新委派使用此模型，现有任务不受影响'
   if (path[0] === 'upstream_agents' && path[2] === 'delegation' &&
       u.cfg.config.upstream_agents[path[1]]?.policy_source === 'host') {
@@ -247,7 +250,8 @@ function runningValues(u) {
   return [
     el('h3', {}, '当前运行配置 · ' + scope.kind),
     info('配置文件', configPath || 'gemux.yaml'),
-    info('委派方式', limits(u, scope, true)), info('开发模型偏好', modelLabel(model)),
+    scope.local ? info('委派方式', limits(u, scope, true)) : info('新接入默认', modelName(delegation, running.server.default_delegation)),
+    info('开发模型偏好', modelLabel(model)),
     info('独立审计', modelName(audits, ws?.review ?? running.server.review)),
     info('最多自修', (ws?.gatekeeper.max_self_heal_retries ?? running.server.max_self_heal_retries) + ' 次'),
     info('业务页上限', running.egolite.max_tabs ?? '自动'), info('并发上限', running.egolite.max_concurrency ?? '自动'),
@@ -307,6 +311,55 @@ function scopePicker(u) {
       scope.local && button('恢复继承', restore, 'undo', 'link'))
 }
 
+// The checkbox scopes a subsequent choice, including a click on the current default.
+export function delegationChanges(u, value, all = false) {
+  const changes = [[['server', 'default_delegation'], value]]
+  if (all) u.cfg.config.upstream_agents.forEach((_, index) =>
+    changes.push([['upstream_agents', index, 'delegation'], value]))
+  return changes
+}
+
+function globalDelegation(u) {
+  const defaults = getValue(u, ['server', 'default_delegation'])
+  const hint = () => u.applyToAll ? '选择模式后会同时更新默认值和全部已登记 Agent 的委派方式。' :
+    '仅对新接入的 Agent 生效。已有 Agent 保持各自的委派方式。'
+  const help = el('p', { class: 'note', 'aria-live': 'polite' }, hint())
+  const checkbox = el('label', { class: 'delegation-all' },
+    el('input', { type: 'checkbox', checked: !!u.applyToAll, onchange: event => {
+      u.applyToAll = event.target.checked
+      help.textContent = hint()
+    } }), '应用到全部')
+  return [
+    unit('全局委派方式', '新接入 Agent 的默认值', div('delegation-options',
+      segment('全局委派方式', delegation, defaults, value => u.edit(delegationChanges(u, value, u.applyToAll))), checkbox)),
+    help,
+    getValue(u, ['server', 'delegation']) === 'off' &&
+      div('notice orange', '旧版配置已关闭全部委派。更改默认值或 Agent 选项不会解除此限制。请核对 server.delegation。'),
+    unit('暂停所有新委派', '保留各 Agent 的委派方式，不中断已有任务。', toggle('暂停所有新委派',
+      getValue(u, ['server', 'pause_new']), value => u.edit([[['server', 'pause_new'], value]]))),
+  ]
+}
+
+function agentDelegationSummary(u) {
+  const rows = clientRows(u.cfg.config.upstream_agents).filter(row => row.agent)
+  return panel(div('between', el('h2', {}, 'Agent 委派方式'),
+    button('前往连接管理', () => u.navigate('connect'), 'right', 'link')),
+    '显示配置值，实际委派仍受启用状态、项目权限和客户端能力限制。',
+    rows.length ? rows.map(({ name, index, entry, glyph, tone }) => {
+      const read = key => getValue(u, ['upstream_agents', index, key])
+      const mode = read('delegation')
+      const server = key => getValue(u, ['server', key])
+      const hint = !read('enabled') || !server('enabled') ? '未启用' :
+        read('pause_new') || server('pause_new') ? '已暂停' :
+        server('delegation') === 'off' ? '旧版配置已关闭全部委派' :
+        mode === 'auto' && server('delegation') === 'manual' && read('policy_source') !== 'host' ?
+          '旧版全局策略限制为手动' : entry
+      return unit(name, hint,
+        pill(modelName(delegation, mode), mode === 'auto' ? 'blue' : mode === 'manual' ? 'violet' : 'neutral'),
+        symbol(glyph, tone))
+    }) : note('暂无已登记的 Agent。'))
+}
+
 function preferences(u, section) {
   const picker = scopePicker(u)
   const scope = target(u)
@@ -315,14 +368,11 @@ function preferences(u, section) {
   }
   const selection = policy(u, scope, 'delegation')
   const audit = policy(u, scope, 'review')
-  const descriptions = { off: '不接收新的 Gemini 委派', manual: '上游明确委派后执行', auto: '允许已获授权的上游按规则委派' }
-  if (scope.host) {
-    descriptions.manual = '用 /gemux 手动委派'
-    descriptions.auto = '普通文本任务自动交给 gemux。命令、补答和接管除外。'
-  }
-  const method = scope.session ? info('委派方式', limits(u, scope)) :
-    unit(scope.host ? 'Gemini Web 委派' : '委派方式', selection.label + ' · ' + descriptions[selection.value],
-      segment('委派方式', delegation, selection.value, value => u.edit([[selection.path, value]]), !selection.editable))
+  const method = scope.session || scope.agent ?
+    drill('委派方式', '到连接页单独调整 Agent', limits(u, scope), () => u.navigate('connect')) :
+    scope.ws ? unit('项目委派限制', selection.label + ' · 仍受项目受信状态和 Agent 权限限制。',
+      segment('项目委派限制', delegation, selection.value, value => u.edit([[selection.path, value]]), !selection.editable)) :
+    section === 'general' ? globalDelegation(u) : null
   const modelUnit = modelPicker(u, scope.model, { disabled: scope.locked })
   const review = unit('独立审计', audit.label + ' · 与固定验收分开',
     segment('独立审计', audits, audit.value, value => u.edit([[audit.path, value]]), !audit.editable))
@@ -354,14 +404,14 @@ function preferences(u, section) {
     info('归档', scope.session.archived == null ? '未记录' : scope.session.archived ? '是' : '否'))
     : scope.agent ? panel('Agent 接入', scope.host ?
       '未登记的 Git 工作树直接继承上游会话权限。已登记项目沿用已有规则和关联范围。' :
-      '委派方式和接入状态与接入页共用。恢复继承仅清除模型覆盖。',
+      '在连接页调整委派方式。恢复继承仅清除模型覆盖。',
       access(u, scope.base), scope.host ? info('已关联的登记项目', scope.projects.join('、') || '无') :
         info('关联项目', scope.projects.join('、') || '尚未关联'))
     : scope.ws ? panel('项目范围', '委派仍须符合上游和全局限制。',
       access(u, scope.base, scope.locked), info('项目目录', scope.ws.root),
       scope.ws.extra_read_root_count > 0 && note('额外只读根目录只对模拟宿主有效。原生宿主限定在实际工作树内。'),
       info('已配置模式', scope.ws.modes.join(' · '))) : localPreferences(u)
-  return group(picker, explanation, panel('委派偏好', '', method, modelUnit, review), infoPanel)
+  return group(picker, explanation, panel('委派偏好', '', method, modelUnit, review), !scope.local && agentDelegationSummary(u), infoPanel)
 }
 
 function access(u, base, locked = false) {

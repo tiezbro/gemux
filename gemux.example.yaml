@@ -13,7 +13,10 @@ server:
   allowed_origins: []
   enabled: true
   pause_new: false
-  # off denies every delegation. manual requires an explicit request.
+  # This example keeps manual delegation. Fresh --setup and --init use auto.
+  # New agents without their own mode take default_delegation.
+  default_delegation: manual
+  # Legacy authorization policy. Off blocks all agents.
   # auto requires approval at the server, agent and trusted workspace.
   delegation: manual
 

@@ -116,3 +116,30 @@ it('uses the local bridge key only on the development machine and resumes a remo
   expect(remote).not.toMatch(/bridge-key|--network-apply|--private-origin|--agent omp/)
   expect(buildPrompt('dev')).not.toContain('--install-service')
 })
+
+it('guides the installer through live steps and always returns a private report', () => {
+  for (const key of ['auto', 'local', 'dev', 'client']) {
+    const s = buildPrompt(key)
+    for (const text of ['执行计划', 'setup=1', '部署报告', '可点击', '中断']) expect(s).toContain(text)
+    if (key !== 'client') expect(s).toContain('gemux --report')
+  }
+  expect(buildPrompt('verify')).toMatch(/普通文本.*前缀/)
+  expect(buildPrompt('verify')).toContain('Token')
+})
+
+it('guides the owner through step two and checks all Gemux operations before unattended use', () => {
+  for (const key of ['auto', 'client', 'local', 'gemini', 'browser']) {
+    const prompt = buildPrompt(key)
+    expect(prompt).toContain('第 2 步')
+    expect(prompt).toContain('复制 MCP 链接')
+    expect(prompt.indexOf('复制 MCP 链接')).toBeLessThan(prompt.indexOf('始终允许'))
+  }
+  for (const key of ['auto', 'client', 'local', 'dev', 'gemini', 'browser', 'verify']) {
+    const prompt = buildPrompt(key)
+    for (const label of ['关联应用', 'Gemux', '可执行的操作', '写入/删除', '9 项', '始终允许', '不得代为授权']) {
+      expect(prompt).toContain(label)
+    }
+    expect(prompt.match(/始终允许/g)).toHaveLength(1)
+  }
+  expect(buildPrompt('network')).not.toContain('始终允许')
+})

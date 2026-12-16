@@ -85,7 +85,12 @@ async function fixture(t: TestContext) {
     body:JSON.stringify({id:requestId,device,confirmed:true}),
   })
   const client = () => new BridgeClient({url:peer.origin,nodeId:peer.nodeId,token:offered.token,remote:true})
-  return {client, approve, claim, id, wire, drop, site, secret, bridge, config, source, configPath}
+  const state = async () => (await (await api.request('/overview')).json()).connections.host
+  const copy = (challenge: string, confirmed=true, device=id) => api.request('/device/copy', {
+    method:'POST', headers:{'content-type':'application/json'},
+    body:JSON.stringify({device,confirmed,challenge}),
+  })
+  return {client, approve, claim, id, wire, drop, site, secret, bridge, config, source, configPath, state, copy}
 }
 
 it('delivers the link only once to the requesting Host command, never to the console or a regular poll', async t=>{
@@ -166,5 +171,95 @@ it('does not enable remote copying for local Bridge clients',async()=>{
   const client = new BridgeClient({token:hex(),url:'http://127.0.0.1:8791'})
   await expect(client.requestConnector()).rejects.toMatchObject({code:'FORBIDDEN'})
   expect(io.https).not.toHaveBeenCalled()
+  expect(io.clipboard).not.toHaveBeenCalled()
+})
+
+it('copies only on a confirmed live Host request and reports the actual clipboard outcome once',async t=>{
+  const f=await fixture(t)
+  await f.bridge.listen({port:0})
+  const host=f.client()
+  await host.poll(7)
+  expect((await f.state()).canCopy).toBe(false)
+  await host.poll(7,true)
+  const {copyChallenge,canCopy}=await f.state()
+  expect(canCopy).toBe(true)
+  expect((await f.copy(copyChallenge,false)).ok).toBe(false)
+  expect((await f.copy(copyChallenge,true,hex().slice(0,16))).ok).toBe(false)
+  await host.poll(7,true)
+  expect(io.clipboard).not.toHaveBeenCalled()
+  const pending=f.copy(copyChallenge)
+  await vi.waitFor(async()=>expect((await f.state()).canCopy).toBe(false))
+  await expect(f.client().poll(7,true)).rejects.toThrow()
+  await expect(host.poll(7,true)).resolves.toBeNull()
+  expect(await (await pending).json()).toEqual({copied:true})
+  expect((await f.copy(copyChallenge)).ok).toBe(false)
+  await host.poll(7,true)
+  expect(io.clipboard).toHaveBeenCalledExactlyOnceWith(f.site+'/mcp/'+f.secret)
+  expect(f.wire.join()).not.toContain(f.secret)
+  expect(f.wire.join()).not.toContain(f.site)
+
+  io.clipboard.mockRejectedValueOnce(new Error('private data'))
+  const failure=f.copy((await f.state()).copyChallenge)
+  await vi.waitFor(async()=>expect((await f.state()).canCopy).toBe(false))
+  await host.poll(7,true)
+  expect(await (await failure).json()).toEqual({error:'CONNECTOR_COPY_FAILED'})
+  await host.poll(7,true)
+  expect(io.clipboard).toHaveBeenCalledTimes(2)
+})
+
+it('invalidates a queued resident copy when revoked and does not steal a command approval',async t=>{
+  const f=await fixture(t)
+  await f.bridge.listen({port:0})
+  const host=f.client()
+  await host.poll(7,true)
+  const stale=(await f.state()).copyChallenge
+  const command=f.client()
+  const offer=await command.requestConnector()
+  expect((await f.copy(stale)).ok).toBe(false)
+  await f.approve(offer.id)
+  await host.poll(7,true)
+  expect(io.clipboard).not.toHaveBeenCalled()
+  expect(await command.copyConnector()).toBe(true)
+  const pending=f.copy((await f.state()).copyChallenge)
+  await vi.waitFor(async()=>expect((await f.state()).canCopy).toBe(false))
+  f.bridge.changeDevice({action:'revoke',id:f.id})
+  expect((await pending).ok).toBe(false)
+  await expect(host.poll(7,true)).rejects.toThrow()
+  expect(io.clipboard).toHaveBeenCalledOnce()
+})
+
+it('does not resend a lost clipboard response when the resident reconnects',async t=>{
+  const f=await fixture(t)
+  await f.bridge.listen({port:0})
+  const host=f.client()
+  await host.poll(7,true)
+  const challenge=(await f.state()).copyChallenge
+  const pending=f.copy(challenge)
+  await vi.waitFor(async()=>expect((await f.state()).canCopy).toBe(false))
+  f.drop.reply=true
+  await expect(host.poll(7,true)).rejects.toThrow()
+  await expect(host.poll(7,true)).resolves.toBeNull()
+  expect(io.clipboard).not.toHaveBeenCalled()
+  await f.bridge.close()
+  expect(await (await pending).json()).toEqual({error:'CONNECTOR_UNCONFIRMED'})
+})
+
+it('rejects a stale click and invalidates queued copy on network configuration changes',async t=>{
+  const f=await fixture(t)
+  await f.bridge.listen({port:0})
+  const host=f.client()
+  await host.poll(7,true)
+  const before=(await f.state()).copyChallenge
+  const change=async (mention: string)=>{
+    await writeFile(f.configPath,JSON.stringify({...f.source,server:{...f.source.server,app_mention:mention}}))
+    expect(await f.config.reload()).toBe(true)
+  }
+  await change('@Changed')
+  expect((await f.copy(before)).ok).toBe(false)
+  const pending=f.copy((await f.state()).copyChallenge)
+  await vi.waitFor(async()=>expect((await f.state()).canCopy).toBe(false))
+  await change('@Renamed')
+  expect((await pending).ok).toBe(false)
+  await host.poll(7,true)
   expect(io.clipboard).not.toHaveBeenCalled()
 })

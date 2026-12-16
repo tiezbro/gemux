@@ -37,7 +37,7 @@ export function authenticatedHost(handle: (body: unknown, key: string) => Promis
       challenges.set(ticket, now + proofLifetime)
       res.writeHead(200, {
         'x-gemux-auth': sign(key, 'challenge:' + challenge, ticket), 'x-gemux-tab-limit': '1',
-        'x-gemux-page-settled': '1',
+        'x-gemux-page-settled': '1', 'x-gemux-clipboard': '1',
       }).end(ticket)
       return
     }

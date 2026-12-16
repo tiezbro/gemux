@@ -1,7 +1,7 @@
 import { el, div, span, button, round, note, icon, info } from './ui.js'
 import { settings, configPreview, edit, getValue } from './settings.js'
 import { overview, matchingTasks } from './overview.js'
-import { connections, readClients, setup } from './connections.js'
+import { connections, readClients, setup, focusSetup } from './connections.js'
 
 const root = document.querySelector('#root')
 const logo = root.querySelector('.brand img')
@@ -35,6 +35,9 @@ let reading = false
 
 function route() {
   const query = new URLSearchParams(location.search)
+  u.installing = query.get('setup') === '1'
+  u.setupFocus = query.get('focus')
+  u.setupTasks = null
   const theme = query.get('theme')
   quickTheme = ['dark', 'light'].includes(theme) ? theme : null
   const page = query.get('page')
@@ -66,6 +69,8 @@ function navigate(page, section, view = u.view) {
   u.view = view
   if (section) u.section = section
   const url = new URL(location.origin + location.pathname)
+  u.setupFocus = null
+  if (u.installing) url.searchParams.set('setup','1')
   if (quickTheme) url.searchParams.set('theme', quickTheme)
   if (page !== 'overview') url.searchParams.set('page', page)
   if (page === 'settings' && u.section !== 'general') url.searchParams.set('section', u.section)
@@ -167,6 +172,9 @@ const messages = {
   INVALID_AGENT: '此 Agent 没有匹配的原生适配器，请核对主机登记。',
   UNSAFE_HOST_PATH: '客户端配置目录不可用，请核对受信主机上的实际路径。',
   AUTOSTART_UNCONFIRMED: '宿主尚未确认自动启动设置，请重新检查。',
+  CONNECTOR_COPY_FAILED: '写入失败，请检查浏览器电脑的剪贴板权限，或使用一次性领取命令。',
+  CONNECTOR_UNCONFIRMED: '未收到复制回执。请在浏览器电脑核实结果，避免重复复制。',
+  CONNECTOR_UNAVAILABLE: '设备或请求已变化，请刷新后重新核对。',
   NETWORK: '无法连接控制台。请检查服务状态。',
 }
 function failure(error) {
@@ -257,6 +265,7 @@ async function run(operation) {
   catch (error) { failure(error) }
   finally {
     u.busy = false
+    if (u.setupFocus) queueMicrotask(() => focusSetup(u))
     document.body.removeAttribute('aria-busy')
   }
 }
@@ -449,6 +458,7 @@ function header() {
       button(logged ? '退出' : u.session.canLogin ? '登录' : '管理', logged ? logout : login, logged ? null : 'lock', 'btn small')))
 }
 function render() {
+  if (u.page !== 'settings' || u.section !== 'general' || !u.session.authenticated || u.scope) u.applyToAll = false
   const [title, , body] = pages[u.page]
   const oldBody = root.querySelector('.detail-body')
   const sameTask = !!oldBody && oldBody.dataset.task === u.selected
@@ -485,9 +495,10 @@ function render() {
     el('footer', {}, span('row', icon('screen', 15), dataReady ? '已登录' : '只读状态',
       u.lastUpdated ? ' · ' + new Date(u.lastUpdated).toLocaleTimeString('zh-CN', { hour12: false }) : ''),
       div('row', dataReady && button('首次设置', () => setup(u), 'wand', 'link'),
-        button('刷新', () => load(true), 'refresh', 'link'), button('帮助', () => help('使用帮助',
+        button('刷新', () => run(() => load(true)), 'refresh', 'link'), button('帮助', () => help('使用帮助',
           '在上游 Agent 发起任务和处理交接。控制台仅用于观察委派、配置接入和排查问题。',
           [['概览', '按 / 搜索，方向键切换视图或任务'], ['连接', '核实宿主、执行通道和 HTTPS 入口'], ['设置', '预览修改、保存或恢复备份']]), 'help', 'link'))))
+  if (u.setupFocus && dataReady) queueMicrotask(() => focusSetup(u))
   const bodyNode = root.querySelector('.detail-body')
   if (bodyNode) bodyNode.dataset.task = u.selected
   const drawer = root.querySelector('#drawer')
@@ -525,6 +536,13 @@ async function load(force = false) {
         if (key !== epoch) return
       }
       u.data = data
+      if (data.setupComplete && u.installing) {
+        u.installing = false
+        const url = new URL(location.href)
+        url.searchParams.delete('setup')
+        history.replaceState(null, '', url)
+        root.querySelector('.setup-indicators')?.remove()
+      }
       if ((u.edits.size || sheet.open) && u.cfg) u.stale = cfg.revision !== u.cfg.revision
       else { u.cfg = cfg; u.stale = false }
       if (u.selected) {

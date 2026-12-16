@@ -38,10 +38,11 @@ async function fixture(t: TestContext, options: Partial<HostBridgeOptions> = {},
     files['probe.json'] === '42' ? { passed: 1, assertions: [] } : {
       passed: 0, assertions: [{ file:'probe.json',line:1,column:1,message:'Expected 42' }],
     } }], ...options } satisfies HostBridgeOptions & { port: number }
-  const daemon = await startDaemon({
+  const restartOptions = {
     configPath, stateDir: join(base, 'state'), env: { ADMIN: hex(), SOUTH: hex(), PI: hex() },
     testLoopback: true, bridge: optionsForBridge,
-  })
+  }
+  const daemon = await startDaemon(restartOptions)
   const bridge = daemon.bridge!
   const url = bridge.url!
   t.onTestFinished(() => daemon.close())
@@ -73,7 +74,7 @@ async function fixture(t: TestContext, options: Partial<HostBridgeOptions> = {},
       }>
     return { pending, wake, page, chat, tool, confirm }
   }
-  return { bridge, configPath, token, actor, url, paths, client, daemon, start }
+  return { bridge, configPath, token, actor, url, paths, client, daemon, start, restartOptions }
 }
 
 test('issues tickets only to the paired host and blocks page conflicts and replay', async t => {
@@ -378,4 +379,24 @@ test('only a confirmed, unclaimed developer wake can be retired on an ended-page
   expect(await client.active(b.wake,b.page,b.chat,true)).toBe(true)
   await b.tool('submit_turn',{action:'deliver',operation_id:'done',body:'delivered'})
   expect(await b.pending).toMatchObject({status:'completed'})
+})
+
+test('a confirmed native receipt keeps setup complete after restart with an offline Host', async t => {
+  const { start, daemon, actor, restartOptions } = await fixture(t)
+  const job = await start(0, 'setup-probe')
+  await job.confirm()
+  await job.tool('claim_turn')
+  await job.tool('submit_turn', {action:'deliver', operation_id:'end', body:'complete'})
+  const result = await job.pending as {delivery:{sha256:string}}
+  expect(daemon.engine.setupComplete).toBe(false)
+  await daemon.engine.north(actor(0), 'delegate_turn', {
+    action:'acknowledge', delegation_id:'setup-probe', receipt_sha256:result.delivery.sha256,
+  })
+  expect(daemon.engine.setupComplete).toBe(true)
+  await daemon.close()
+  const restarted = await startDaemon(restartOptions)
+  t.onTestFinished(() => restarted.close())
+  expect(restarted.bridge?.connected).toBe(false)
+  expect(restarted.engine.setupComplete).toBe(true)
+  expect(restarted.engine.primaryLinked).toBe(true)
 })

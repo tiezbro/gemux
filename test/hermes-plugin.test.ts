@@ -93,6 +93,25 @@ print(json.dumps(events))
   expect(JSON.parse(result)).toEqual(['archive', 'unarchive'])
 })
 
+test('Hermes honors registration defaults only for agents without an explicit mode', () => {
+  const result = python(`
+import tempfile, json, pathlib, sys
+sys.modules['hermes_yaml'] = SimpleNamespace(safe_load=json.loads)
+with tempfile.TemporaryDirectory() as root:
+    path = pathlib.Path(root)/'gemux.yaml'
+    agent = dict(id='hermes', type='native', adapter='stdio', policy_source='host')
+    def active(server, **override):
+        path.write_text(json.dumps(dict(server=server, upstream_agents=[dict(agent, **override)])))
+        return p['auto_enabled'](path, 'hermes')
+    print(json.dumps([active(dict(delegation='auto')),
+                      active(dict(default_delegation='auto')),
+                      active(dict(default_delegation='off'), delegation='auto'),
+                      active(dict(default_delegation='auto'), delegation='manual'),
+                      active(dict(default_delegation='auto', delegation='off'))]))
+`)
+  expect(JSON.parse(result)).toEqual([false, true, true, false, false])
+})
+
 test('Hermes consumes a local admitted user turn once when auto is enabled and confirms the real assistant row', () => {
   const result = python(`
 import os,sys,tempfile,json,pathlib

@@ -204,3 +204,20 @@ test('protects unrelated commands at the remote connector destination',async()=>
   expect(readFileSync(cmd,'utf8')).toBe('user command')
   expect(existsSync(f.unit)).toBe(false)
 })
+
+test('macOS waits for asynchronous bootout before confirming uninstall',async()=>{
+  const {hostService}=await import('../scripts/host-service.mjs' as string)
+  const f=fakeManager(fixture(true))
+  hostService(['install',...f.args],f)
+  let pending=false
+  const spawn=(cmd:string,args:string[])=>{
+    if(args[0]==='bootout') pending=true
+    else if(pending && args[0]==='print'){
+      pending=false
+      return {status:0,stdout:'path = '+f.unit+'\nstate = exiting\n'}
+    }
+    return f.spawn(cmd,args)
+  }
+  expect(hostService(['uninstall'],{...f,spawn})).toMatchObject({installed:false,loaded:false,active:false})
+  expect(f.calls.filter(c=>c==='bootout')).toHaveLength(1)
+})

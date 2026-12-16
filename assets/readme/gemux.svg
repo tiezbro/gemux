@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 2048 2048" width="256" height="256">
+  <title>gemux</title>
+  <defs>
+    <path id="ribbon" d="M1024 317 978 271A498 498 0 0 0 271 978L833 1540 1024 1349 471 796A230 230 0 0 1 796 471L833 508Z"/>
+    <path id="fold" d="M978 271 1024 317 833 508 787 462Z" fill="#042448" opacity=".22"/>
+    <path id="under" d="M833 1540 1024 1349 978 1303 787 1494Z" fill="#042448" opacity=".18"/>
+    <radialGradient id="sky" cx="12%" cy="50%" r="58%">
+      <stop stop-color="#fbbc04"/><stop offset="1" stop-color="#fbbc04" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="leaf" cx="50%" cy="100%" r="58%">
+      <stop stop-color="#34a853"/><stop offset="1" stop-color="#34a853" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sun" x2="24%" y2="54%">
+      <stop stop-color="#ea4335"/><stop offset=".42" stop-color="#ef5441"/><stop offset="1" stop-color="#4285f4"/>
+    </linearGradient>
+    <path id="spark" d="M1024 773Q1048 1000 1275 1024Q1048 1048 1024 1275Q1000 1048 773 1024Q1000 1000 1024 773"/>
+  </defs>
+  <g fill="#4285f4"><use xlink:href="#ribbon"/><use xlink:href="#fold"/></g>
+  <g transform="rotate(90 1024 1024)" fill="#ea4335"><use xlink:href="#ribbon"/><use xlink:href="#under"/><use xlink:href="#fold"/></g>
+  <g transform="rotate(180 1024 1024)" fill="#34a853"><use xlink:href="#ribbon"/><use xlink:href="#under"/></g>
+  <g transform="rotate(270 1024 1024)" fill="#fbbc04"><use xlink:href="#ribbon"/><use xlink:href="#fold"/><use xlink:href="#under"/></g>
+  <use xlink:href="#spark" fill="url(#sun)"/>
+  <use xlink:href="#spark" fill="url(#sky)"/>
+  <use xlink:href="#spark" fill="url(#leaf)"/>
+</svg>

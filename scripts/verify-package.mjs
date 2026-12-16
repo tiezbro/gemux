@@ -50,7 +50,7 @@ try {
   const gemux = join(prefix, 'node_modules', '.bin', 'gemux')
   assert.equal(run(gemux, ['--version']).trim(), project.version)
   assert.match(run(gemux, ['--help']), /--self-test/)
-  for (const option of ['--setup', '--network-plan', '--network-apply', '--approve-setup']) {
+  for (const option of ['--report', '--setup', '--network-plan', '--network-apply', '--approve-setup']) {
     assert(run(gemux, ['--help']).includes(option))
   }
   assert.match(run(process.execPath, [join(installed, 'scripts/host-connector.mjs'), '--help']), /--key/)

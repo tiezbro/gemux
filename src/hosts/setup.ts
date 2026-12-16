@@ -84,15 +84,15 @@ async function prepare({ directory, project, publicOrigin, privateOrigin, agent,
     const agents = ['pi','codex','claude','antigravity']
     if (agent) agents.push(agent)
     const template = (ref: (name: string) => string) => ({
-      server: {public_host:'127.0.0.1',mcp_secret:ref('SOUTH'),admin_token:ref('ADMIN'),app_mention:'@gemux'},
+      server: {delegation:'auto',default_delegation:'auto',public_host:'127.0.0.1',mcp_secret:ref('SOUTH'),admin_token:ref('ADMIN'),app_mention:'@gemux'},
       bridge: {port:8791,public_origin:publicOrigin,private_origin:privateOrigin},
       egolite: {launch:'off',quiet:true,lifecycle:'adaptive',web:{mode:'task',model:'neon'}},
       upstream_agents: agents.map(id => ({
-        id,adapter:id==='pi'||id==='omp'?'pi':'stdio',type:'native',workspaces:['project'],
+        id,delegation:'auto',adapter:id==='pi'||id==='omp'?'pi':'stdio',type:'native',workspaces:['project'],
         ...(id === agent && { policy_source: 'host' }),
         token:ref(id.toUpperCase()),
       })),
-      workspaces: {project:{root,trusted:true,allowed_write_globs:['**/*'],
+      workspaces: {project:{root,trusted:true,delegation:'auto',allowed_write_globs:['**/*'],
         ...(verify ? { presets:{check:{cmd:process.execPath,args:[verify],kind:'check',usage:['verify','manual','quick']}},
           gatekeeper:{verify_presets:['check']} } : {})}},
     })
@@ -141,5 +141,5 @@ export async function initialize(input: Setup) {
   return {created:!existing, configPath, envFile, stateDir, app:config.server.app_mention,
     agent: input.agent, privateOriginConfigured: !!config.bridge?.private_origin,
     originConfigured:!!config.bridge?.public_origin, fixedChecks:config.workspaces.project.gatekeeper.verify_presets,
-    next:'Start the daemon and open the local console. Pair the browser host and select upstream integrations.'}
+    next:'Start the daemon, apply authorized network mappings and run gemux --report for the management URL.'}
 }

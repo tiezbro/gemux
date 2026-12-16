@@ -31,7 +31,7 @@ function view(cfg: Config) {
   const { server: s, discovery, tunnel, egolite: e, upstream_agents } = cfg
   return {
     server: {
-      enabled: s.enabled, pause_new: s.pause_new, delegation: s.delegation,
+      enabled: s.enabled, pause_new: s.pause_new, delegation: s.delegation, default_delegation: s.default_delegation,
       public_host: s.public_host, public_port: s.public_port, control_host: s.control_host, control_port: s.control_port,
       app_mention: s.app_mention, review: s.review, max_self_heal_retries: s.max_self_heal_retries,
       notify: s.notify, appearance: s.appearance,
@@ -100,7 +100,7 @@ function allowed(manager: ConfigManager, change: SettingChange, sessions: Sessio
   if (section === 'server' && p.length === 2) {
     if (value === null) return false
     if (key === 'app_mention') return appMention.safeParse(value).success
-    return [...scope, 'review', 'max_self_heal_retries', 'appearance', 'notify', 'public_port'].includes(String(key))
+    return [...scope, 'default_delegation', 'review', 'max_self_heal_retries', 'appearance', 'notify', 'public_port'].includes(String(key))
   }
   if (section === 'egolite') {
     if (p.length === 3 && key === 'web') return field === 'model'

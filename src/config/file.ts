@@ -189,6 +189,10 @@ export async function save(
   path: string, options: ConfigOptions, before: Snapshot, key: EditPath, value: EditValue,
 ) {
   if (await readSource(path) !== before.source) throw problem('CONFIG_CONFLICT')
+  if (registrationDefault(key)) {
+    const next = await candidate(path, options, before, [{ path: key, value }])
+    return commit(path, before, next)
+  }
   const source = replaceScalar(before, key, value)
   const next = await validate(path, options, source)
   const expected = before.document.clone()
@@ -225,8 +229,19 @@ async function restore(path: string, id: string) {
   return original
 }
 
+function registrationDefault(path: EditPath) {
+  return path.length === 2 && path[0] === 'server' && path[1] === 'default_delegation'
+}
+
 function rewrite(before: Snapshot, changes: SettingChange[]) {
   const draft = before.document.clone()
+  if (changes.some(({ path }) => registrationDefault(path))) {
+    // Freeze the current modes before changing the default. Explicit batch edits below still win.
+    before.config.upstream_agents.forEach((agent, index) => {
+      const path = ['upstream_agents', index, 'delegation']
+      if (!draft.hasIn(path)) draft.setIn(path, agent.delegation)
+    })
+  }
   for (const { path, value } of changes) {
     const old = draft.getIn(path, true)
     if (JSON.stringify(old)?.includes('${') || JSON.stringify(value).includes('${')) throw problem('UNSUPPORTED_EDIT')

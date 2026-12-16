@@ -93,6 +93,8 @@ test('two real MCP clients discover disjoint strict tools and call their own hos
   const { northUrl, southUrl } = await fixture()
   const north = await connect(northUrl, northKey)
   const south = await connect(southUrl, executor)
+  expect(north.client.getServerVersion()?.icons?.[0].src.startsWith('data:image/png;base64,')).toBe(true)
+  expect(north.client.getServerVersion()?.icons).toEqual(south.client.getServerVersion()?.icons)
   const { tools } = await south.client.listTools()
   expect(tools.map(tool => tool.name).sort()).toEqual([
     'batch_read', 'claim_turn', 'code_outline', 'code_search', 'git_diff',
