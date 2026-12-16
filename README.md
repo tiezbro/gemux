@@ -7,10 +7,10 @@
 <p align="center"><strong>Gemini Multiplexer</strong></p>
 
 <p align="center">
-  <a href="https://github.com/tiezbro/gemux/releases/tag/v0.3.0"><img alt="gemux v0.3.0" src="https://img.shields.io/badge/gemux-v0.3.0-0969da?style=flat-square"></a>
+  <a href="https://github.com/tiezbro/gemux/releases/tag/v0.3.1"><img alt="gemux v0.3.1" src="https://img.shields.io/badge/gemux-v0.3.1-0969da?style=flat-square"></a>
   <a href="./LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-blue?style=flat-square"></a>
   <a href="./package.json"><img alt="Node.js 22.5.0 or newer" src="https://img.shields.io/badge/Node.js-%3E%3D22.5.0-339933?style=flat-square"></a>
-  <a href="https://github.com/tiezbro/gemux/blob/v0.3.0/src/mcp/contracts.ts"><img alt="MCP 2025-11-25" src="https://img.shields.io/badge/MCP-2025--11--25-6754bf?style=flat-square"></a>
+  <a href="https://github.com/tiezbro/gemux/blob/v0.3.1/src/mcp/contracts.ts"><img alt="MCP 2025-11-25" src="https://img.shields.io/badge/MCP-2025--11--25-6754bf?style=flat-square"></a>
   <a href="https://github.com/tiezbro/gemux/actions/workflows/ci.yml"><img alt="Continuous integration" src="https://github.com/tiezbro/gemux/actions/workflows/ci.yml/badge.svg?branch=main"></a>
 </p>
 
@@ -24,13 +24,15 @@ You can switch projects while Gemini changes the code, adds tests and runs check
 
 <sub>Thanks to the <a href="https://github.com/DicSeek/gemlatch">GemLatch</a> team. Using their project gave us the idea for gemux.</sub>
 
-**New in v0.3.0 · Run the browser on a different computer.** Working in OMP on a remote Linux machine? Install gemux there and run gemux Host on the laptop where you're signed in to Gemini. The worktree, tools and original session stay on the development machine.
+**v0.3.1 · Follow installation progress and open the console from your deployment report.** New installations default to automatic delegation. Supported agents forward eligible new text requests and authorized task context to Gemini Web. Upgrades preserve existing delegation behavior.
 
-[**Copy the installer prompt**](#install-prompt) · [Choose local or remote setup](#setup) · [Download v0.3.0](https://github.com/tiezbro/gemux/releases/tag/v0.3.0)
+Working in OMP on a remote Linux machine? Install gemux there and run gemux Host on the laptop where you're signed in to Gemini. The worktree, tools and original session stay on the development machine.
+
+[**Copy the installer prompt**](#install-prompt) · [Choose local or remote setup](#setup) · [Download v0.3.1](https://github.com/tiezbro/gemux/releases/tag/v0.3.1)
 
 [![Connections shows the development machine, private network, browser and Gemini Web above five panels](./assets/readme/connections.png)](./assets/readme/connections.png)
 
-*Remote setup in Connections (连接). Select a node for details. These screenshots show the running v0.3.0 console in Chinese with isolated sample tasks and device states. Select an image to enlarge it.*
+*Remote setup in Connections (连接). Select a node for details. These screenshots show the running v0.3.1 console in Chinese with isolated sample tasks and device states. Select an image to enlarge it.*
 
 <a name="how"></a>
 
@@ -55,7 +57,13 @@ You can switch projects while Gemini changes the code, adds tests and runs check
 
 [**Copy the installer prompt**](#install-prompt) · [Set up Gemini manually](#setup) · [Open the local console](http://127.0.0.1:8788/)
 
-## Deliver the answer without an extra model call
+## Let Gemini Web handle agent reasoning and aim for zero upstream tokens
+
+In an OMP or local interactive Hermes session with automatic delegation enabled, type “Find out why the login redirect fails.” The adapter can intercept eligible text before the upstream model runs. Gemini Web handles reasoning and tool calls. A compatible client can display the result directly.
+
+The goal is to minimize **upstream model** usage. Gemini Web still performs inference. Resolving conflicts, taking over or combining results can still use upstream tokens.
+
+**One live check** · In an OMP 19.4.8 read-only session, we sent plain text asking Gemini Web for the first line of a file in an isolated worktree. We kept the random value out of the prompt. The original terminal showed the correct answer once. OMP recorded zero upstream model request events and no model usage entries for this turn. We did not check provider billing.
 
 Suppose Gemini needs two rounds of fixes before the third check passes. gemux sends both failures straight back to Gemini. A host with direct delivery then displays the verified answer in the original conversation.
 
@@ -167,7 +175,7 @@ When Gemini claims a task, it gets the capabilities available for that turn. A r
 
 | Capability | Behavior |
 | --- | --- |
-| Delegation | `manual` by default. Allow trusted automation with `auto`, keep the connection but disable delegation with `off`, or skip Gemini for one task. |
+| Delegation | Off (`off`) stops new delegations. Manual (`manual`) lets you choose when to delegate. Automatic (`auto`) uses the capabilities of each adapter. |
 | Permission inheritance | Allow only capabilities the caller holds, can delegate and the environment can enforce. Revocation takes effect immediately. Broader grants apply to new tasks. |
 | Worktree routing | Verify the working directory, branch, linked worktree and session fork. Stop on ambiguity instead of guessing a repository root. |
 | Scheduling | Serialize a development session and admit one managed writer per physical worktree. Independent trees run concurrently. Waiting tasks use no execution slots. |
@@ -181,7 +189,7 @@ When Gemini claims a task, it gets the capabilities available for that turn. A r
 | Browser resources | Retain sign-in in a dedicated profile. Adjust warm tabs and concurrent work separately. Protect active pages, drafts and pending confirmations. |
 | Configuration and records | Keep static settings in one `gemux.yaml`. SQLite stores bindings, tasks, snapshots and operation records. Preview, back up and revert configuration changes. |
 
-[Tool contracts](https://github.com/tiezbro/gemux/blob/v0.3.0/src/mcp/contracts.ts) · [Sample configuration](./gemux.example.yaml) · [Security](./SECURITY.md)
+[Tool contracts](https://github.com/tiezbro/gemux/blob/v0.3.1/src/mcp/contracts.ts) · [Sample configuration](./gemux.example.yaml) · [Security](./SECURITY.md)
 
 <a name="console"></a>
 
@@ -210,7 +218,9 @@ Use Settings (设置) to preview changes, check backups and see what needs a res
 
 ## From installation to the first delegation
 
-**Quick start** · Give the [installation prompt](#install-prompt) to an agent that can operate the development machine. Already in the console? Open **Connections → Setup wizard** (连接 → 配置向导), choose automatic setup (全自动) and copy the prompt. You can also choose local, development machine or browser computer. Use the steps below to follow along or configure manually.
+**Quick start** · Give the [installation prompt](#install-prompt) to an agent that can operate the development machine. Already in the console? Open **Connections → Setup wizard** (连接 → 配置向导), choose automatic setup (全自动) and copy the prompt. You can also choose local, development machine or browser computer. Automatic setup covers installation. Automatic delegation controls everyday requests.
+
+The agent starts with an execution plan. Once the console is reachable, the agent opens it on your computer and follows the current step in Connections. During setup, green marks verified steps and orange marks outstanding items. The guide disappears once the originating session acknowledges a native delivery. Restarting, going offline or reopening the setup link keeps it hidden.
 
 | Setup | Development machine | Browser computer |
 | --- | --- | --- |
@@ -226,13 +236,13 @@ If the agent only has access to the development machine, give the [browser promp
 Start with Git, Node.js 22.5.0 or later and a disposable Git worktree you trust. We recommend Node.js 24, especially for Hermes or Host scripts. The standalone Host includes Node.
 
 ```sh
-npm install --global @tiezbro/gemux@0.3.0
+npm install --global @tiezbro/gemux@0.3.1
 gemux --version
 gemux --self-test
 gemux --network-plan
 ```
 
-The self-test uses a synthetic executor. The last command reads Tailscale status and suggests endpoints. For the portable archive with runtime dependencies, see [GitHub Releases](https://github.com/tiezbro/gemux/releases/tag/v0.3.0). Verify `SHA256SUMS` before extracting. Upgrading? Back up configuration, credentials and state together. Keep the same state directory to retain the password and pairing. See [service upgrades](./examples/operations.md#user-service).
+The self-test uses a synthetic executor. The last command reads Tailscale status and suggests endpoints. For the portable archive with runtime dependencies, see [GitHub Releases](https://github.com/tiezbro/gemux/releases/tag/v0.3.1). Verify `SHA256SUMS` before extracting. Upgrading? Back up configuration, credentials and state together. Keep the same state directory to retain the password and pairing. See [service upgrades](./examples/operations.md#user-service).
 
 ### 2. Plan the network and start gemux
 
@@ -274,7 +284,13 @@ Leave it running. Apply any required [network mappings](./examples/operations.md
 
 Open the [local console](http://127.0.0.1:8788/) on the development machine or use `privateOrigin`. For new installs, request first-time setup with `admin` and `888888`. Verify the browser’s device ID and run its `gemux --approve-setup` command on the development machine. **Set a new password before managing gemux.** Existing users keep their passwords. See [first sign-in](./examples/operations.md#first-sign-in-and-password-changes).
 
-Under **Connections → Agent**, select **Discover** (嗅探) to check Codex, Claude Code, Pi, Antigravity, OMP and Hermes. The read-only check lists program detection, registration and adapter setup separately. Preview missing client configuration, apply it and reload the client. OMP and Hermes can automatically delegate ordinary new text requests when you opt in.
+Under **Connections → Agent**, select **Discover** (嗅探) to check Codex, Claude Code, Pi, Antigravity, OMP and Hermes. The read-only check lists program detection, registration and adapter setup separately. Preview missing client configuration, apply it and reload the client. Choose **Off / Manual / Automatic** on each agent row. Open the gear for advanced options.
+
+**Settings → General** sets the default for newly connected agents. Existing agents keep their modes even if they matched the previous default. To update everyone, check **Apply to all** (应用到全部) first, then select a mode, review the preview and apply. You can select the current mode again. Checking the box alone changes nothing. Use **Pause all new delegations** for a temporary stop.
+
+[![General settings · Apply to all beside the default mode and the individual agent settings](./assets/readme/delegation-default.png)](./assets/readme/delegation-default.png)
+
+OMP and local interactive Hermes sessions can automatically delegate ordinary new text requests. Commands, follow-up answers and handoffs keep their existing paths. Other clients depend on their adapters.
 
 OMP and Hermes support `policy_source: host` for permission inheritance in the caller’s current Git worktree. New worktrees need no per-directory registration. Existing projects retain their policies. The default check for an unregistered tree verifies change integrity only. Define trusted test presets on the service host and select required checks under Verification and review.
 
@@ -282,7 +298,7 @@ OMP and Hermes support `policy_source: host` for permission inheritance in the c
 
 ### 4. Install Host on the browser computer
 
-Install [Ego Lite](https://lite.ego.app/), complete onboarding and verify `ego-browser` is available. Choose the **browser computer’s** `gemux-host-0.3.0-OS-ARCH.tar.gz` on the [v0.3.0 downloads page](https://github.com/tiezbro/gemux/releases/tag/v0.3.0). Select `darwin` for macOS or `linux` for Linux, then `arm64` or `x64`. Verify `SHA256SUMS`, extract to a permanent location and enter that directory.
+Install [Ego Lite](https://lite.ego.app/), complete onboarding and verify `ego-browser` is available. Choose the **browser computer’s** `gemux-host-0.3.1-OS-ARCH.tar.gz` on the [v0.3.1 downloads page](https://github.com/tiezbro/gemux/releases/tag/v0.3.1). Select `darwin` for macOS or `linux` for Linux, then `arm64` or `x64`. Verify `SHA256SUMS`, extract to a permanent location and enter that directory.
 
 **Local browser** · Use the existing local bridge key.
 
@@ -299,7 +315,7 @@ bin/gemux-host --setup --space-name gemux \
   --key "$HOME/.gemux-host/device" --remote auto --install-service
 ```
 
-Complete any sign-in challenge, keep the Gemini home tab empty, return control to the agent and repeat the command. Discovery checks reachable, online, untagged devices owned by the same user. A single match needs no address or pairing code. Use `--discover` to choose among multiple matches. Under **Connections → Ego Lite → gemux Host**, match the fingerprint, approve **Pair** (配对) and wait for the channel to come online.
+Complete any sign-in challenge, return control to the agent and repeat the command. Discovery checks reachable, online, untagged devices owned by the same user. A single match needs no address or pairing code. Use `--discover` to choose among multiple matches. Under **Connections → Ego Lite → gemux Host**, match the fingerprint, approve **Pair** (配对) and wait for the channel to come online.
 
 [![Approve the matching Host fingerprint in the console](./assets/readme/pair.png)](./assets/readme/pair.png)
 
@@ -308,36 +324,43 @@ Complete any sign-in challenge, keep the Gemini home tab empty, return control t
 <details>
 <summary>Recover a Host, change computers or switch back to local</summary>
 
-Run `bin/gemux-host-service status` in the installation directory. Restore private connectivity before changing a pairing. One Host is active at a time. Settle pending work, then pair the replacement with the same Google account. The old device retires after the new one saves credentials and activates. Use the newly issued credential when switching back to local. Changing just the management terminal? Open the same private console. See [devices and upgrades](./examples/operations.md#browser-computer).
+Run `bin/gemux-host-service status` in the installation directory. Restore private connectivity before changing a pairing. One Host is active at a time. Settle pending work, then pair the replacement with the same Google account. The old device retires after the new one saves credentials and activates. Use the newly issued credential when switching back to local. After you return control, Host tries to restore a missing Gemini home tab while preserving chats and drafts. Changing just the management terminal? Open the same private console. See [devices and upgrades](./examples/operations.md#browser-computer).
 
 </details>
 
 ### 5. Link the Gemini custom app once
 
-Reuse an existing association if it works. For a new link, turn off clipboard history and sync. Open **Connections → Gemini MCP**.
+Reuse an existing association if it works. For a new link, disable clipboard sync and history. In **Connections → Gemini MCP → Custom app** (自定义应用), hover over **Copy MCP link** (复制 MCP 链接) in step 2 for masked connection details. Click it, verify the destination and confirm. Local mode copies on the development machine. In remote mode the paired, online Host copies the full address on the browser computer. Wait for confirmation before pasting.
 
-- **Local** · Confirm **Copy connector address** (复制关联地址) on the development machine’s loopback console.
-- **Remote** · Expand the paired computer instructions in **Custom app** (自定义应用). Copy the command. With the Host user service installed, run `"$HOME/.local/bin/gemux-host-connector"` from any directory on the browser computer. Within 60 seconds, check the device and request ID in the console and allow one transfer. Only the requesting computer receives the address.
-
-| Browser computer · copy the transfer command | Console · approve the matching one-time request |
+| Step 2 · Copy MCP link | Remote copy · verify the destination and confirm |
 | :---: | :---: |
-| [![Browser computer · copy the transfer command](./assets/readme/connector.png)](./assets/readme/connector.png) | [![Console · approve the matching one-time request](./assets/readme/approve.png)](./assets/readme/approve.png) |
+| [![Step 2 · Copy MCP link](./assets/readme/connector.png)](./assets/readme/connector.png) | [![Remote copy · verify the destination and confirm](./assets/readme/approve.png)](./assets/readme/approve.png) |
 
-Open [Gemini connected apps](https://gemini.google.com/apps) in the dedicated space, add a custom app and paste the tool address. Check the domain and tools, approve access yourself and clear the clipboard. The address contains a secret. Keep it out of agent prompts. Type `@` in a new chat and save the exact mention, such as `@gemux`, in **Connections → Gemini MCP → Custom app**. Reuse it across projects. Availability depends on your account.
+**Remote fallback** · If direct copying is unavailable, run `"$HOME/.local/bin/gemux-host-connector"` on the paired browser computer. Match the device and request ID in the console and approve one transfer within 60 seconds.
+
+Open [Gemini connected apps](https://gemini.google.com/apps) in the dedicated space, add a custom app and paste the tool address. Check the domain and tools, approve access yourself and clear the clipboard. The address contains a secret. Keep it out of agent prompts. Type `@` in a new chat and save the exact mention, such as `@gemux`, in **Connections → Gemini MCP → Custom app**. Reuse it across projects. Availability depends on your account. gemux provides MCP icon metadata. The client decides whether to display the logo.
+
+**Required for unattended work · Check permissions after linking**
+
+Open **Connected apps → Gemux → Actions** in Gemini. Verify the server and each tool before you personally set **Write/Delete** to **Always allow**. Expand the group and check every action (currently nine, depending on your account). This reduces prompts for actions including edits and approved commands. gemux still checks the worktree and task grant on every call. If the option is missing or Gemini still prompts, complete any confirmations yourself and report that manual approval is required.
 
 ### 6. Verify the answer in the original session
 
 **Check connections** (检查连接) inspects each component. **Test delegation** (测试委派) generates a read-only prompt for the original agent session. Copy it there to run the test. You can also verify manually.
 
-Put a random line known only to you in `probe.txt` in the disposable worktree. From a persistent OMP or Hermes session in that tree, send the following request.
+The cloud node, Gemini MCP panel and setup indicators use the same readiness check. Once HTTPS is reachable, look for 待首次领取 (waiting for the first claim). 已验证 (verified) requires both HTTPS and evidence of a native claim. A confirmed native delivery preserves that evidence across restarts.
+
+**Automatic delegation** · Prepare a random first line in `probe.txt` in an isolated worktree with read-only permissions. In a persistent OMP or local Hermes session configured for automatic delegation, send plain text.
 
 ```text
-/gemux --readonly Read probe.txt in this worktree and return the first line exactly.
+Read only probe.txt in this worktree. Return the first line exactly. Do not modify files.
 ```
 
-Compare the original terminal output with the actual `claim_turn`, `batch_read` and `submit_turn` records. Repeat with a different line in a same-named file in another temporary worktree. Each caller should receive its own line. Check endpoint reachability, tool discovery, delivery receipts and terminal output separately.
+**Manual delegation** · In manual mode, try `/gemux --readonly Read probe.txt and return the first line exactly.` This tests only the manual path.
 
-Open **View report** (查看报告) to check the version, console address, Host and native claim history. HTTPS reachability alone cannot confirm delivery. Verify the exact answer in the original session. Receipt and terminal display are recorded separately. The address shown here is illustrative.
+Check the trigger, native claim, file read, submission, delivery receipt and terminal output separately. Repeat in another disposable worktree with different content. Each terminal should show only its own answer once. Check upstream model calls and token usage independently. Mark them unverified when evidence is missing.
+
+**Deployment report** · The installing agent should send a [report](./examples/operations.md#deployment-report) in the original conversation with a clickable console link, access requirements, agent modes, verified results and next steps. For remote use, connect to the matching Tailscale network and use the development machine’s private Serve URL. You can also open **View report** (查看报告) in Connections. The address pictured here is illustrative.
 
 [![Deployment report separates reachability, native claims and receipt by the caller](./assets/readme/report.png)](./assets/readme/report.png)
 
@@ -372,7 +395,7 @@ pnpm build
 pnpm smoke
 ```
 
-The [repair test](https://github.com/tiezbro/gemux/blob/v0.3.0/test/gatekeeper-loop.test.ts) deliberately changes `40` to an incorrect `41`. The caller keeps waiting after the failed assertion. A retry with a stale fingerprint is refused. The executor rereads the file, writes `42`, verifies it and delivers. One delegation covers both checks.
+The [repair test](https://github.com/tiezbro/gemux/blob/v0.3.1/test/gatekeeper-loop.test.ts) deliberately changes `40` to an incorrect `41`. The caller keeps waiting after the failed assertion. A retry with a stale fingerprint is refused. The executor rereads the file, writes `42`, verifies it and delivers. One delegation covers both checks.
 
 </details>
 
@@ -385,10 +408,15 @@ The [repair test](https://github.com/tiezbro/gemux/blob/v0.3.0/test/gatekeeper-l
 Copy this whole block into an agent that can operate your development machine. It defaults to the current agent and disposable test projects. Optionally add your approved agents, project directories, exclusions and existing public hostname. Leave all secrets out.
 
 ```text
-Determine whether Ego Lite is local or remote. Install gemux v0.3.0 on the
+Determine whether Ego Lite is local or remote. Install gemux v0.3.1 on the
 development machine and verify a read-only delegation.
 Official repository https://github.com/tiezbro/gemux
 
+Start with a visible plan and update it as you check the environment, install,
+configure networking, sign in, register the agent, pair Host, link Gemini,
+verify plain-text delegation and deliver the report. Mark waiting steps.
+Explain that automatic delegation on new installations sends eligible text
+and authorized task context to Gemini Web. Preserve existing modes on upgrade.
 Carry out the authorized steps. Reuse existing configuration and resume
 from the last completed step after interruptions. Never ask for or print
 passwords, tokens, private MCP URLs or cookies in this conversation.
@@ -415,7 +443,10 @@ passwords, tokens, private MCP URLs or cookies in this conversation.
    verify local listeners. Use private Serve for remote access. Only enable
    Funnel for the tool service with approval. Finish independent steps first
    if the installed version lacks a feature or a permission is missing.
-   Open http://127.0.0.1:8788/ locally or use the private Serve origin.
+   On my computer, open http://127.0.0.1:8788/ locally or use private Serve.
+   Append /?page=connect&setup=1&focus=agent to the origin. Follow the current
+   step with focus=network, host, browser, gemini or verify. If you cannot
+   control my browser, give me a clickable link.
    Help me confirm the browser and change the password on first sign-in.
 
 4. Install or reuse Ego Lite and the standalone Host for the browser computer.
@@ -424,32 +455,44 @@ passwords, tokens, private MCP URLs or cookies in this conversation.
    Skip existing entries and absent extensions. Preserve other rules and power
    settings. Reopen settings to verify and report any gaps. Continue setup.
    Prepare a dedicated Ego Lite space. If sign-in is needed, I will sign in,
-   leave an empty Gemini home tab and return control. Repeat setup to resume.
+   then return control. Repeat setup to resume.
    Run bin/gemux-host --setup --space-name NAME --key FILE --install-service
    with the local bridge key, or add --remote auto with the browser computer's
-   own private key file. For a new remote link, pair the device first and
-   use "$HOME/.local/bin/gemux-host-connector" for a single approved transfer.
-   Open https://gemini.google.com/apps for me to link the app and approve
-   permissions. Verify the actual mention.
-   Never read my clipboard.
+   own private key file. After first sign-in, verify the fingerprint, approve
+   pairing and check the heartbeat. Reuse an existing app if it works.
+   For a new link, disable clipboard sync and history. In Connections → Gemini MCP → Custom app,
+   guide me to Copy MCP link (step 2) and confirm the destination. If remote copy
+   is unavailable, use "$HOME/.local/bin/gemux-host-connector" and let me check
+   the device and approve the request within 60 seconds. I will paste the address
+   in https://gemini.google.com/apps, approve the app and clear the clipboard.
+   Never read my clipboard. Verify the actual mention.
+   After linking, help me verify the server and actions. I will open Gemini
+   Connected apps → Gemux → Actions and set Write/Delete to Always allow,
+   then check each action (currently nine). This reduces confirmation prompts
+   within existing task grants. Do not approve for me. Report any unavailable
+   option or remaining manual confirmation.
    If you cannot operate the other device, give me a prompt to continue there.
 
-5. Use a dedicated credential and adapter for the authorized upstream client.
-   OMP and Hermes need separate registration. Start with manual, read-only
-   delegation and independent review off. Keep access limited to approved
-   test projects. Preview and apply registration, then reload the client.
-   Report any missing adapter.
+5. Verify each approved adapter has separate credentials, has been reloaded
+   and uses the intended delegation mode. Keep existing permissions intact.
 
-6. Prepare different random contents for same-named files in two disposable,
-   approved worktrees. Ask Gemini to read each without revealing either answer.
-   Check native calls, worktree identity and output in both original terminals.
-   Never count a mock or an upstream read as Gemini success. Keep real
-   projects disabled if verification fails.
+6. In an isolated read-only worktree, create probe.txt with a random line.
+   Open /?page=overview&setup=1&focus=task first. In automatic mode, type
+   “Read probe.txt and return the first line exactly” in the original session.
+   Use no command prefix and keep the answer private. Check the trigger,
+   native calls, file comparison, receipt and exactly one terminal result.
+   If only manual delegation is supported or authorized, use /gemux --readonly
+   and mark automatic delegation unverified. Never count an upstream read
+   or a mock as success. Remove only temporary files created by this test.
 
-Clean up only the disposable data created for this check.
-Report the installed version, console URL, agent setup, Gemini connection,
-observed results, unfinished steps and rollback procedure. Distinguish
-service startup, tool discovery and a successful live delegation.
+7. Report in the original conversation on success, partial setup or failure.
+   When possible, run gemux --report --config FILE --env-file FILE --state-dir DIR/state
+   on the development machine. Open /?page=connect&focus=report. Include a clickable
+   regular console link and access requirements. For remote users prefer the
+   private Tailscale Serve URL. Include versions, first sign-in guidance, agent
+   modes, usage, verified results, blockers and next steps. Report what you
+   observed even if the command fails. Mark missing evidence, including upstream
+   token counts, unverified.
 ```
 
 <a name="browser-prompt"></a>
@@ -458,15 +501,26 @@ service startup, tool discovery and a successful live delegation.
 
 ```text
 Follow examples/operations.md at https://github.com/tiezbro/gemux for this
-browser computer only. Check the release and reuse Tailscale, Ego Lite and
-any existing pairing. Back up settings before changing them. Check ego-browser.
+browser computer only. Show a plan, update it as you go and open the private
+console on my computer when available. Check the release. Reuse Tailscale,
+Ego Lite and any existing pairing. Back up settings before changing them. Check ego-browser.
 If Auto Tab Discard or a similar extension is installed in the Host profile,
 add only gemini.google.com to its permanent exceptions and verify it after saving.
 Keep existing exceptions and global power settings. Skip absent extensions.
 Use the matching gemux Host to discover the development machine privately.
-Let me choose between multiple matches, sign in and approve access. Verify
-the request in the console. Preview and install the user service. Leave Funnel
+Run bin/gemux-host --setup --space-name NAME --key FILE --remote auto --install-service
+from the unpacked Host directory with a private device file. Let me choose among
+multiple matches, sign in and approve access. Verify the request and heartbeat. Leave Funnel
 and the gemux daemon on the development machine. Keep secrets and complete
-MCP URLs out of chat. Report actual connectivity and outstanding steps.
+MCP URLs out of chat. Report the console link, connectivity and outstanding steps.
+For a new link, guide me to Copy MCP link in step 2 of the custom app dialog
+after disabling clipboard sync and history. Verify the receiving device. If direct
+copy is unavailable, run "$HOME/.local/bin/gemux-host-connector" and let me approve
+the matching request within 60 seconds. I will paste it and clear the clipboard.
+After linking, help me verify the server and actions. I will open Gemini
+Connected apps → Gemux → Actions and set Write/Delete to Always allow,
+then check each action (currently nine). This reduces confirmation prompts
+within existing task grants. Do not approve for me. Report any unavailable
+option or remaining manual confirmation.
 The original agent session will run the isolated read-only delegation.
 ```

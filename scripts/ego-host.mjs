@@ -36,7 +36,7 @@ const diagnostics = new Set([...Object.keys(human),'PRIVATE_KEY_REQUIRED','PAGE_
   'DISCOVERY_LIMIT','PAIRING_FILE_IN_USE','PAIRING_TIMEOUT','PAIRING_REFUSED','DEVICE_MISMATCH','NO_PENDING_PAIR'])
 const delayed = code => typeof code==='string' && /^EGO_PAGE_(?:[A-Z0-9]+_)*(?:TIMED_OUT|UNRESPONSIVE)$/.test(code)
 const safeCode = e => diagnostics.has(e?.code) ? e.code : delayed(e?.code) ? 'EGO_PAGE_TIMED_OUT' : 'HOST_FAILURE'
-const phases = new Set(['account','open','ownership','preferences','empty','application','choose','selected',
+const phases = new Set(['account','open','ownership','handback','preferences','empty','application','choose','selected',
   'authorize','prepare','upload','send','receipt','inspect','close'])
 const usage = [
   'node scripts/ego-host.mjs --setup --space-name NAME --key PRIVATE_FILE [--remote auto|HTTPS_ORIGIN | --url LOOPBACK] [--install-service]',
@@ -136,7 +136,7 @@ export function createEgoPort({space,account,anchor,drive,event=log,named=false,
       .catch(()=>event({event:'receipt-save-failed'}))
     return saving
   }
-  let paused
+  let paused, waitingForHandback=false
   function ensureRunning() { if (paused) throw failure(paused.startsWith('EGO_SPACE_')?'PAGE_APPROVAL':paused) }
   let queue = Promise.resolve()
   // Gemini can synchronize drafts between new tabs. Hold the composer from
@@ -191,7 +191,10 @@ export function createEgoPort({space,account,anchor,drive,event=log,named=false,
       } catch (e) {
         if (!paused && Object.hasOwn(human,e?.code)) {
           paused=e.code
-          event(named && paused==='EGO_SPACE_MISSING'
+          waitingForHandback=named && paused==='EGO_SPACE_NOT_OWNED' && e.phase==='handback'
+          if (waitingForHandback) event({event:'waiting-for-handback',space:Number(space),
+            hint:'请在专用空间点击「交还给 Agent」，宿主将在核实账号后自动恢复。'})
+          else event(named && paused==='EGO_SPACE_MISSING'
             ? {event:'space-lost',space:Number(space)} : humanPrompt(space,paused,e.label??input.page))
         }
         if (input.op==='space' || (input.op==='inspect' && delayed(e?.code))) throw e
@@ -249,6 +252,7 @@ export function createEgoPort({space,account,anchor,drive,event=log,named=false,
   }
   return {
     get recoverable() { return named && paused==='EGO_SPACE_MISSING' },
+    get waitingForHandback() { return waitingForHandback },
     get space() { return space },
     get size() { return tabs.size },
     get paused() { return !!paused },
@@ -266,7 +270,7 @@ export function createEgoPort({space,account,anchor,drive,event=log,named=false,
             throw failure('EGO_SPACE_PROBE_FAILED')
           }
         }
-        if (!paused && !signal?.aborted) return bridge.poll(tabLimit)
+        if (!paused && !signal?.aborted) return bridge.poll(tabLimit,true)
       }
       if (pending) await bridge.archived([],tabs.size)
       return null
@@ -521,10 +525,13 @@ async function main() {
       const port=await connectEgo({name,account,receipts})
       log({event:'space-verified',space:port.space})
       await serve(bridge,port,stop,v,runGeminiHost)
-      if (!port.recoverable || v.once) return
+      if (v.once || (!port.recoverable && !port.waitingForHandback)) return
       delay=1500
     } catch(e) {
-      if (v.once || (!delayed(e.code) && !['EGO_UNAVAILABLE','EGO_SPACE_MISSING','EGO_SPACE_PROBE_FAILED'].includes(e.code))) {
+      // During explicit user control, home() reads the space list only.
+      // Never call takeOverTaskSpace or bind a user-owned space.
+      const waiting=e.code==='EGO_SPACE_NOT_OWNED' && e.phase==='handback'
+      if (v.once || (!waiting && !delayed(e.code) && !['EGO_UNAVAILABLE','EGO_SPACE_MISSING','EGO_SPACE_PROBE_FAILED'].includes(e.code))) {
         if (Object.hasOwn(human,e.code)) {
           log(humanPrompt(0,e.code,e.label))
           await bridge.blocked(e.code).catch(()=>{})
@@ -581,7 +588,7 @@ export async function serve(bridge,port,stop,v,runGeminiHost) {
   }
   await Promise.allSettled([...jobs.values(),retirement])
   if (port.blockReason && (!port.recoverable || v.once)) await bridge.blocked(port.blockReason).catch(()=>{})
-  if (port.paused && (!port.recoverable || v.once)) process.exitCode=1
+  if (port.paused && (v.once || (!port.recoverable && !port.waitingForHandback))) process.exitCode=1
 }
 
 if (process.argv[1] && process.argv[1]!=='-' && pathToFileURL(realpathSync(process.argv[1])).href===import.meta.url) {

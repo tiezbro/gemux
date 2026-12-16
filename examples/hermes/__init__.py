@@ -188,7 +188,8 @@ def auto_enabled(config_path, agent):
             not server.get("pause_new") and not grant.get("pause_new") and
             (grant.get("policy_source") == "host" or server.get("delegation") == "auto") and
             grant.get("enabled", True) and grant.get("type") == "native" and
-            grant.get("adapter") == "stdio" and grant.get("delegation") == "auto")
+            grant.get("adapter") == "stdio" and
+            grant.get("delegation", server.get("default_delegation")) == "auto")
 
 
 def admitted_input(ctx, sid):

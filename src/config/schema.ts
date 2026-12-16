@@ -2,9 +2,10 @@ import { z } from 'zod'
 import { webPreferences } from '../browser/preferences.js'
 
 const mode = z.enum(['readonly', 'patch', 'exec'])
+const delegationMode = z.enum(['off', 'manual', 'auto'])
 const access = {
   enabled: z.boolean().default(true),
-  delegation: z.enum(['off', 'manual', 'auto']).default('manual'),
+  delegation: delegationMode.default('manual'),
   pause_new: z.boolean().default(false),
 }
 
@@ -49,6 +50,8 @@ const consoleConfig = z.strictObject({
 
 const server = z.strictObject({
   ...access,
+  // Registration preference only. The legacy delegation field remains an authorization ceiling.
+  default_delegation: access.delegation,
   review: z.enum(['off', 'advisory', 'required']).default('off'),
   max_self_heal_retries: z.int().min(0).max(3).default(3),
   notify: z.boolean().default(true),
@@ -265,6 +268,11 @@ export function parseConfig(data: unknown): Config {
   if (parsed.success) {
     const source = data as z.input<typeof configSchema>
     const { server, workspaces, discovery } = parsed.data
+    // Old config files can allow automatic requests globally without opting individual agents in.
+    // Only a separately configured registration default may seed a missing mode.
+    parsed.data.upstream_agents.forEach((agent, i) => {
+      if (source.upstream_agents[i].delegation === undefined) agent.delegation = server.default_delegation
+    })
     function inherit(policy: Pick<Workspace, 'gatekeeper' | 'review'>, raw?: z.input<typeof permissions>) {
       policy.review = raw?.review ?? server.review
       policy.gatekeeper.max_self_heal_retries =

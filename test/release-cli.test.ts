@@ -79,10 +79,13 @@ test.each(['omp', 'hermes'])('initializes only the selected %s host grant and re
   const { config, source } = await load(configPath, { envFile, env: {} })
   const credentials = readFileSync(envFile, 'utf8')
   const actors = config.upstream_agents
+  expect(config.server).toMatchObject({ default_delegation: 'auto', delegation: 'auto' })
+  expect(actors.every(a => a.delegation === 'auto')).toBe(true)
+  expect(config.workspaces.project.delegation).toBe('auto')
   expect(actors.filter(a => a.policy_source === 'host').map(a => a.id)).toEqual([id])
   expect(actors.filter(a => a.policy_source === 'config').map(a => a.id)).toEqual(['pi','codex','claude','antigravity'])
   const actor = actors.find(a => a.id === id)!
-  expect(actor).toMatchObject({ type: 'native', adapter: id === 'omp' ? 'pi' : 'stdio', delegation: 'manual', workspaces: ['project'] })
+  expect(actor).toMatchObject({ type: 'native', adapter: id === 'omp' ? 'pi' : 'stdio', delegation: 'auto', workspaces: ['project'] })
   expect(source).toContain('${GEMUX_' + id.toUpperCase() + '}')
   expect(first.stdout + first.stderr + source).not.toMatch(/[a-f0-9]{64}/)
   expect(run([...args, id]).status).toBe(0)

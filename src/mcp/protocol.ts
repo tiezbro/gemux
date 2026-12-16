@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path'
-import { version } from '../version.js'
+import { serverInfo } from './server-info.js'
 import { outputs, outputSchema } from './outputs.js'
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
@@ -85,7 +85,8 @@ export class Sessions {
   }
 
   private async open(owner: Buffer) {
-    const server = new Server({ name: this.nativeCall ? this.config().server.app_mention.slice(1).toLowerCase().replaceAll(' ', '-') : 'gemux-' + this.plane, version }, { capabilities: { tools: {} } })
+    const name = this.nativeCall ? this.config().server.app_mention.slice(1).toLowerCase().replaceAll(' ', '-') : 'gemux-' + this.plane
+    const server = new Server(serverInfo(name), { capabilities: { tools: {} } })
     // The web connector can initialize a new transport per call. Its HTTP
     // lifetime is independent of the binding, ticket and durable operation.
     if (this.nativeCall) {

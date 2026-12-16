@@ -106,7 +106,7 @@ jobs:
   npm:
     name: Publish the same archive to npm with OIDC
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 16
     needs: [verify, github]
     permissions:
       actions: read
@@ -141,11 +141,16 @@ jobs:
             200) test "$(jq -r .dist.integrity "$RUNNER_TEMP/packument.json")" = "$INTEGRITY" ;;
             *) echo "Unexpected registry status $status"; exit 1 ;;
           esac
-          for attempt in {1..10}; do
-            if test "$(npm view "@tiezbro/gemux@$version" dist.integrity --prefer-online --fetch-retries=1)" = "$INTEGRITY"; then
-              echo "Verified @tiezbro/gemux@$version"
-              exit 0
+          # Registry metadata and the public tarball can become available minutes apart.
+          for attempt in {1..48}; do
+            if curl -fsS --max-time 15 "https://registry.npmjs.org/@tiezbro%2fgemux/$version" -o "$RUNNER_TEMP/version.json"; then
+              test "$(jq -r .dist.integrity "$RUNNER_TEMP/version.json")" = "$INTEGRITY"
+              if curl -fsS --max-time 30 "https://registry.npmjs.org/@tiezbro/gemux/-/$FILE" -o "$RUNNER_TEMP/public.tgz"; then
+                cmp "$FILE" "$RUNNER_TEMP/public.tgz"
+                echo "Verified @tiezbro/gemux@$version"
+                exit 0
+              fi
             fi
-            sleep 6
+            sleep 15
           done
           exit 1

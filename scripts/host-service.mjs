@@ -151,7 +151,15 @@ function manager(unit, mac, spawn) {
   }
   function stop(before) {
     if (mac) {
-      if (before.loaded) command(['bootout', target])
+      if (!before.loaded) return
+      command(['bootout', target])
+      // launchd can still list a job while it tears down the process.
+      // Wait for removal before dropping our ownership receipt.
+      for (let i=0; i<20; i++) {
+        if (!query().loaded) return
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150)
+      }
+      check(!query().loaded, 'SERVICE_STATE_UNCONFIRMED')
     } else command(['disable','--now',service])
   }
   function start(before, restart) {

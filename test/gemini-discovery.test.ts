@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { parseConfig } from '../src/config/schema.js'
 import { listenMcp } from '../src/mcp/server.js'
@@ -16,6 +17,15 @@ it('lets a registered connector discover the catalog without ever invoking a pro
   const client=new Client({name:'catalog',version:'1'})
   onTestFinished(async()=>{await client.close(); await app.close()})
   await client.connect(transport)
+  const info = client.getServerVersion()
+  expect(info?.name).toBe('gemux')
+  expect(info?.icons).toHaveLength(1)
+  const icon = info!.icons![0]
+  expect(icon.mimeType).toBe('image/png')
+  expect(icon.src.startsWith('data:image/png;base64,')).toBe(true)
+  const logo = readFileSync(new URL('../assets/readme/gemux.png', import.meta.url))
+  expect(Buffer.from(icon.src.split(',')[1], 'base64').equals(logo)).toBe(true)
+  expect(icon.sizes).toEqual([`${logo.readUInt32BE(16)}x${logo.readUInt32BE(20)}`])
   expect((await client.listTools()).tools.length).toEqual(9)
   const reply=await client.callTool({name:'claim_turn',arguments:{turn_id:'turn_'+'1'.repeat(32)}})
   expect(reply.isError).toBe(true)

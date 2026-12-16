@@ -178,6 +178,37 @@ const hostSource = source.replace('id: pi', 'id: omp')
   .replace('workspaces: [sample]', 'workspaces: []\n    policy_source: host')
   .split('\nworkspaces:')[0] + '\nworkspaces: {}\n'
 
+it('does not convert a legacy automatic authorization ceiling into a registration opt-in', async t => {
+  const { send } = await openApi(t, hostSource.replace('server:', 'server:\n  delegation: auto'))
+  const { running } = await (await send('/config')).json()
+  expect(running.server).toMatchObject({ delegation: 'auto', default_delegation: 'manual' })
+  expect(running.upstream_agents[0].delegation).toBe('manual')
+})
+
+it('changes the registration default without changing old agents, including implicit manual grants', async t => {
+  const { send, config, path } = await openApi(t, hostSource)
+  const change = (value: string) => ({ path: ['server', 'default_delegation'], value })
+  const initial = await (await send('/config')).json()
+  expect(initial.running.server.default_delegation).toBe('manual')
+  const input = { revision: config.revision, changes: [change('auto')] }
+  expect((await send('/config/preview', input)).status).toBe(200)
+  expect(await readFile(path, 'utf8')).toBe(hostSource)
+  const applied = await (await send('/config/apply', input)).json()
+  expect(applied.running.server.default_delegation).toBe('auto')
+  expect(applied.running.upstream_agents[0].delegation).toBe('manual')
+  const saved = await readFile(path, 'utf8')
+  const extra = '  - id: codex\n    type: native\n    adapter: stdio\n    token: ${CODEX}\n    workspaces: []\n'
+  await writeFile(path, saved.replace('\nworkspaces:', '\n' + extra + 'workspaces:'))
+  expect(await config.reload()).toBe(true)
+  expect(config.current.upstream_agents.map(a => a.delegation)).toEqual(['manual', 'auto'])
+  const save = (changes: unknown[]) => send('/config/apply', { revision: config.revision, changes })
+  expect((await save([change('off')])).status).toBe(200)
+  expect(config.current.upstream_agents.map(a => a.delegation)).toEqual(['manual', 'auto'])
+  expect((await save([change('off'), ...[0, 1].map(index =>
+    ({ path: ['upstream_agents', index, 'delegation'], value: 'off' }))])).status).toBe(200)
+  expect(config.current.upstream_agents.map(a => a.delegation)).toEqual(['off', 'off'])
+})
+
 it('allows a host to delegate without project links and keeps the source of authority out of web edits', async t => {
   const { send, config, path } = await openApi(t, hostSource)
   const agent = ['upstream_agents', 0]
@@ -791,4 +822,14 @@ it('requires a deliberate Host confirmation and keeps revocation available durin
   expect(pairs.keyFor('peer')).toBeUndefined()
   expect(store.pages.load(binding_id)?.pending).toBe(true)
   expect((await post({action:'revoke',id})).status).toBe(400)
+})
+
+it('reports the configured private console without exposing credentials or claiming unobserved results', async t => {
+  const { config, store, engine } = await openApi(t, source +
+    'bridge: { port: 8791, private_origin: "https://dev.demo.ts.net:8443" }\n')
+  const { createConsoleApi } = await import('../src/control/console.js')
+  const report = await (await createConsoleApi({config,store,engine}).request('/deployment')).json()
+  expect(report).toMatchObject({managementUrl:'https://dev.demo.ts.net:8443',remote:true,verified:false,received:0})
+  expect(JSON.stringify(report)).not.toContain(config.current.server.admin_token)
+  expect(JSON.stringify(report)).not.toContain(config.current.server.mcp_secret)
 })

@@ -489,6 +489,7 @@ async function home(req,list,bind) {
     const spaces=await list()
     if (!Array.isArray(spaces)) fail('EGO_UNAVAILABLE')
     const found=spaces.filter(s=>s.name===name)
+    if (found.length===1 && found[0].ownership==='agentDelegatedToUser') fail('EGO_SPACE_NOT_OWNED','handback')
     if (found.length>1 || found.some(s=>s.ownership!=='agent' || !Number.isSafeInteger(s.id))) fail('EGO_SPACE_NOT_OWNED')
     return found[0]
   }
@@ -519,6 +520,11 @@ async function inspectHome(task,req,checkOwner) {
   }
   const tabs=await checkedTabs(task)
   const trusted=t=>t.openedBy==='agent' && /^p[1-9]\d*$/.test(t.label)
+  // Handback may leave the old home on Gemini settings. A pinned Host
+  // can add a fresh page beside it, never navigate the old tab or a draft.
+  const companion=t=>trusted(t) && (conversation(t.url) || (account && (
+    /^chrome:\/\/newtab\/?$/.test(t.url) ||
+    (URL.canParse(t.url) && new URL(t.url).origin===origin && !isHome(t)))))
   const homes=tabs.filter(isHome)
   let page
   if (!homes.length && tabs.length===1 && trusted(tabs[0]) && tabs[0].url==='about:blank') {
@@ -545,8 +551,14 @@ async function inspectHome(task,req,checkOwner) {
       try { await page.goto(homes[0].url,{timeout:18000}) }
       catch (e) { if (!staleHandle(e)) throw e }
     }
-  } else if (!homes.length && tabs.length<8 && tabs.every(t=>trusted(t) && conversation(t.url))) {
+  } else if (!homes.length && tabs.length<8 && tabs.every(companion)) {
+    await checkOwner()
     page=await task.newPage()
+    await checkOwner()
+    const created=await checkedTabs(task)
+    owned(task,page,created)
+    if (tabs.some(t=>t.label===page.label) || created.some(t=>t.label!==page.label && !companion(t)) ||
+        !/^(?:about:blank|chrome:\/\/newtab\/?)$/.test(created.find(t=>t.label===page.label).url)) fail('PAGE_MISMATCH')
     await page.goto(origin+'/app')
   } else fail('PAGE_MISMATCH')
   await checkOwner()
@@ -576,6 +588,7 @@ export async function driveInSpace(space,req,list,bind) {
     if (!Array.isArray(spaces)) fail('EGO_UNAVAILABLE','ownership')
     const entry = spaces.find(item=>item.id===space)
     if (!entry) fail('EGO_SPACE_MISSING','ownership')
+    if (req.spaceName && entry.name===req.spaceName && entry.ownership==='agentDelegatedToUser') fail('EGO_SPACE_NOT_OWNED','handback')
     if (entry.ownership!=='agent' || (req.spaceName && entry.name!==req.spaceName)) fail('EGO_SPACE_NOT_OWNED','ownership')
   }
   await owned()

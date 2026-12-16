@@ -17,7 +17,7 @@ test('both published guides include the V3 console screenshots and resolve local
     expect(text).toContain('gemini.google.com')
     expect(text).toContain('Auto Tab Discard')
     for (const view of ['overview', 'connections', 'timeline', 'handoff', 'model', 'checks', 'preferences',
-      'wizard', 'network', 'pair', 'connector', 'approve', 'report']) {
+      'delegation-default', 'wizard', 'network', 'pair', 'connector', 'approve', 'report']) {
       expect(text).toContain('./assets/readme/' + view + '.png')
     }
     for (const [, path] of text.matchAll(/(?:\]\(|(?:src|href)=")\.\/([^\s#")]+)/g)) {

@@ -92,9 +92,10 @@ it('coalesces concurrent peer checks and expires cached identity before the next
 
 it('respects an older peer’s capabilities and returns its authenticated refusal', async () => {
   fault = 'denied'
-  await expect(new BridgeClient(options).poll(7)).rejects.toMatchObject({ code: 'BRIDGE_IN_USE' })
+  await expect(new BridgeClient(options).poll(7,true)).rejects.toMatchObject({ code: 'BRIDGE_IN_USE' })
   expect(posts).toHaveLength(1)
   expect(JSON.parse(posts[0])).not.toHaveProperty('tabLimit')
+  expect(JSON.parse(posts[0])).not.toHaveProperty('clipboard')
 })
 
 it('never replays a lost POST and refreshes the private IP on the next operation', async () => {

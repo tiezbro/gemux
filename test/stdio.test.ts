@@ -123,6 +123,7 @@ it('carries only launcher evidence over real stdio and loopback HTTP, preserving
     cwd, trigger: 'manual', modes: ['readonly', 'patch'],
   }
   const client = await connect({ GEMUX_HOST_CONTEXT: JSON.stringify(actor) })
+  expect(client.getServerVersion()?.icons?.[0].src.startsWith('data:image/png;base64,')).toBe(true)
   const { tools } = await client.listTools()
   expect(tools.map(t => t.name).sort()).toEqual(['cross_review', 'delegate_turn', 'reset_session'])
   expect(JSON.stringify(tools)).not.toContain(token)

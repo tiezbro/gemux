@@ -8,12 +8,12 @@ export const webFiles = {
 }
 
 export const publicFiles = [
-  'LICENSE', 'NOTICE', 'SECURITY.md', 'CHANGELOG.md', 'README.md', 'README.zh-CN.md', 'gemux.example.yaml',
+  'assets/readme/gemux.svg', 'LICENSE', 'NOTICE', 'SECURITY.md', 'CHANGELOG.md', 'README.md', 'README.zh-CN.md', 'gemux.example.yaml',
   'scripts/user-service.mjs', 'scripts/ego-host.mjs', 'scripts/ego-worker.mjs', 'scripts/host-service.mjs', 'scripts/host-pair.mjs', 'scripts/host-connector.mjs',
   'examples/operations.md', 'examples/stdio/README.md', 'examples/pi/gemux.js', 'examples/pi/README.md',
   'examples/omp/gemux.js', 'examples/hermes/plugin.yaml', 'examples/hermes/__init__.py',
   'examples/hermes/north.mjs', 'examples/hermes/README.md', 'examples/omp/README.md',
-  ...['approve', 'checks', 'connections', 'connector', 'gemux', 'handoff', 'model', 'network',
+  ...['approve', 'checks', 'connections', 'connector', 'delegation-default', 'gemux', 'handoff', 'model', 'network',
     'overview', 'pair', 'preferences', 'report', 'timeline', 'wizard']
     .map(name => 'assets/readme/' + name + '.png'),
   ...['architecture', 'connections', 'delegation', 'session']

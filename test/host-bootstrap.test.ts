@@ -222,3 +222,69 @@ it('requires an explicit setup command for service installation and rejects conf
     expect(result.stdout).toContain('--setup')
   }
 })
+
+function mixedSpace() {
+  const f=fixture()
+  f.state.present=true
+  const prior={goto:vi.fn(),close:vi.fn(),evaluate:vi.fn()}
+  const tabs=['chrome://newtab/','https://gemini.google.com/connected/apps','https://gemini.google.com/app/original'].map((url,i)=>
+    ({url,label:'p'+(i+1),openedBy:'agent',page:{...prior,label:'p'+(i+1)}}))
+  f.page.label='p4'
+  const newPage=vi.fn(async()=>f.page)
+  Object.assign(f.task,{newPage,tabs:async()=>[...tabs,...(newPage.mock.calls.length?
+    [{url:f.state.url,label:f.page.label,openedBy:'agent',page:f.page}]:[])]})
+  return {...f,prior,tabs,newPage}
+}
+
+it('adds one verified home after handback alongside a protected start tab, Gemini settings and a prior chat',async()=>{
+  const {launch,prior,state,newPage,page}=mixedSpace()
+  const req={op:'home',name,account}
+  state.ownership='agentDelegatedToUser'
+  await expect(launch(0,req)).rejects.toThrow('EGO_SPACE_NOT_OWNED')
+  expect(newPage).not.toHaveBeenCalled()
+  state.ownership='agent'
+  for(let i=0;i<2;i++) await expect(launch(0,req)).resolves.toMatchObject({
+    anchor:'p4',inventory:[{page:'p3',chatId:'original'}]})
+  expect(newPage).toHaveBeenCalledOnce()
+  expect(page.goto).toHaveBeenCalledWith(home)
+  for(const action of Object.values(prior)) expect(action).not.toHaveBeenCalled()
+})
+
+it.each(['user tab','outside origin','login','full','unpaired','ownership changed','account changed'])(
+  'protects mixed space with %s', async cause=>{
+    const {launch,prior,state,tabs,newPage,page}=mixedSpace()
+    if(cause==='user tab') tabs[1].openedBy='unknown'
+    if(cause==='outside origin') tabs[1].url='https://gemini.google.com.example.test/apps'
+    if(cause==='login') tabs[1].url='https://accounts.google.com/'
+    if(cause==='full') while(tabs.length<8) tabs.push({...tabs[1],label:'p'+(tabs.length+1)})
+    if(cause==='ownership changed') newPage.mockImplementationOnce(async()=>{state.ownership='user';return page})
+    if(cause==='account changed') state.owners=['other@example.test']
+    await expect(launch(0,cause==='unpaired'?setup:{op:'home',name,account})).rejects.toThrow()
+    if(cause!=='account changed') expect(page.goto).not.toHaveBeenCalled()
+    for(const action of Object.values(prior)) expect(action).not.toHaveBeenCalled()
+  })
+
+it('resident Host waits for handback without claiming the space or polling the bridge',async()=>{
+  const {state,launch,bind}=fixture()
+  state.present=true
+  state.url=home
+  const bridge={blocked:vi.fn(async()=>{}),poll:vi.fn()}
+  const opts={name,account}
+  const port=await host.connectEgo(opts,launch,vi.fn())
+  state.ownership='agentDelegatedToUser'
+  await port.poll(bridge)
+  expect(port.waitingForHandback).toBe(true)
+  const exit=process.exitCode
+  try {
+    await host.serve(bridge,port,new AbortController(),{},vi.fn())
+    expect(process.exitCode).toBe(exit)
+  } finally {process.exitCode=exit}
+  expect(bridge.blocked).toHaveBeenCalledWith('EGO_SPACE_NOT_OWNED')
+  expect(bridge.poll).not.toHaveBeenCalled()
+  await expect(host.connectEgo(opts,launch,vi.fn())).rejects.toMatchObject({code:'EGO_SPACE_NOT_OWNED',phase:'handback'})
+  expect(bind).toHaveBeenCalledOnce()
+  state.ownership='agent'
+  const resumed=await host.connectEgo(opts,launch,vi.fn())
+  await resumed.poll(bridge)
+  expect(bridge.poll).toHaveBeenCalledOnce()
+})

@@ -21,7 +21,64 @@ export class ConnectorClaim {
     config.subscribe(() => this.clear())
   }
 
-  clear() { this.#pending = undefined }
+  // A console gesture may target only the already established resident
+  // channel. The command-line flow remains separate and cannot redeem it.
+  #challenge?: ConnectorRequest & { channel: string }
+  #resident?: ConnectorRequest & {
+    channel: string; sent: boolean; finish: (copied?: boolean) => void
+  }
+
+  clear() {
+    this.#pending = undefined
+    this.cancelResident()
+  }
+
+  cancelResident() {
+    this.#challenge = undefined
+    this.#resident?.finish()
+  }
+
+  challenge(channel: string, device: string) {
+    if (this.view() || this.#resident || this.config.paused || this.config.pendingRestart ||
+        !this.config.current.bridge?.private_origin || !connectorOrigin(this.config.current)) return
+    const current = this.#challenge
+    if (current && current.until > Date.now() && current.channel === channel && current.device === device) return current.id
+    const id = randomBytes(12).toString('hex')
+    this.#challenge = { channel, device, id, until: Date.now()+60_000 }
+    return id
+  }
+
+  copy(channel: string, device: string, challenge: string) {
+    if (this.challenge(channel,device) !== challenge) throw problem('CONNECTOR_UNAVAILABLE')
+    this.#challenge = undefined
+    return new Promise<boolean | undefined>(resolve => {
+      const timer = setTimeout(() => finish(),8000)
+      const finish = (result?: boolean) => {
+        clearTimeout(timer)
+        this.#resident = undefined
+        resolve(result)
+      }
+      this.#resident = { channel, device, id:randomBytes(12).toString('hex'), until:Date.now()+8000, sent:false, finish }
+    })
+  }
+
+  dispatch(channel: string, device: string, key: string) {
+    const request = this.#resident
+    if (!request || request.sent || request.channel !== channel || request.device !== device) return
+    if (Date.now() >= request.until || this.config.paused || this.config.pendingRestart) {
+      request.finish()
+      return
+    }
+    request.sent = true
+    return { clipboard:this.seal(channel,request.id,key), id:request.id, until:request.until }
+  }
+
+  acknowledge(channel: string, device: string, id: string, copied: boolean) {
+    const item = this.#resident
+    if (!item?.sent || item.channel !== channel || item.device !== device || item.id !== id ||
+        item.until <= Date.now()) throw problem('CONNECTOR_EXPIRED')
+    item.finish(copied)
+  }
 
   view() {
     const item = this.#pending
@@ -36,7 +93,8 @@ export class ConnectorClaim {
   }
 
   start(channel: string, device: string) {
-    if (this.view()) throw problem('CONNECTOR_BUSY')
+    if (this.view() || this.#resident) throw problem('CONNECTOR_BUSY')
+    this.#challenge = undefined
     const config = this.config
     if (config.paused || config.pendingRestart || !config.current.bridge?.private_origin ||
         !connectorOrigin(config.current)) throw problem('CONNECTOR_UNAVAILABLE')
@@ -60,6 +118,10 @@ export class ConnectorClaim {
     if (!item.approved) return null
     // Consume before any response. Lost acknowledgments require fresh consent.
     this.clear()
+    return this.seal(channel,id,key)
+  }
+
+  private seal(channel: string, id: string, key: string) {
     const config = this.config.current
     const site = connectorOrigin(config)
     if (!site) throw problem('CONNECTOR_UNAVAILABLE')

@@ -8,7 +8,7 @@ const report = '最后按实测列出组件版本、私有管理入口、已验�
 const tailscale = '检查 Tailscale 服务、版本和登录，确有需要且缺失时从 https://tailscale.com/download 安装。'
 const plan = '开发机复用或安装 gemux。' + tailscale + '运行 gemux --network-plan，已有配置时附 --config FILE --env-file FILE。保留现有 HTTPS 入口，勿覆盖冲突规则。'
 const service = '自动识别工作树 ROOT 和树外私有目录 DIR。对已获准继承宿主权限的 OMP 先预览 gemux --setup DIR --project ROOT --agent omp，Hermes 改用 --agent hermes。其他客户端按对应指南接入。'
-const apply = '核对预览，仅在无冲突且已授权时以相同参数追加 --apply REVISION，替换为本次返回的 revision。复用或启动 gemux 用户服务，核实客户端重载与 Agent MCP。新装提醒 admin 首登改密；核对本人浏览器显示的设备码后，在开发机用 gemux --approve-setup DEVICE_ID --state-dir DIR/state 确认。保留既有密码。'
+const apply = '核对预览，仅在无冲突且已授权时以相同参数追加 --apply REVISION，替换为本次返回的 revision。复用或启动 gemux 用户服务，核实客户端重载与 Agent MCP。新装引导使用 admin 和初始密码 888888 申请首登，本人必须改密；核对本人浏览器显示的设备码后，在开发机用 gemux --approve-setup DEVICE_ID --state-dir DIR/state 确认。保留既有密码。'
 const mapping = '确认服务运行并获明确授权后按需执行 gemux --network-apply public --config FILE --state-dir DIR/state --env-file FILE，参数取自实际服务。核实映射回读及 HTTPS 可达性。仅公开 Gemini MCP，后台、Agent MCP 和 Host 保持私有。'
 const devSetup = [plan, service, '预览时附 --public-origin HTTPS_ORIGIN。远程时还需 --private-origin PRIVATE_ORIGIN，取开发机的私有 Serve 来源（8443）。缺少已有公网入口时按计划选同机 Funnel 来源（443）。',
   apply, mapping + '仅启用私有 Serve 时将 public 换为 private，两者都需要且均已获准时用 both。']
@@ -20,19 +20,26 @@ const localHost = '本机运行 bin/gemux-host --setup --space-name NAME --key D
 const remoteHost = '远程时，' + tailscale + '在浏览器电脑运行 bin/gemux-host --setup --space-name NAME --key FILE --remote auto --install-service。FILE 是自有私有目录（0700）内设备文件的绝对路径。首次需使用新文件名，后续复用，不得复制开发机密钥。'
 const pair = '在获准私网中发现开发机。多目标时用 --discover 列出候选，请我选择后替换 auto。核对双方身份与请求指纹，首次连接仅在获授权后确认。'
 const resume = '遇到登录挑战时由本人处理，保留空白 Gemini 首页。本人明确点击「交还给 Agent」后复跑原命令。核实用户级后台服务、心跳与专用空间控制。'
-const browser = '检查专用空间和 Google 登录，在官方页面引导我完成 Gemini 自定义应用关联与授权。'
-const associate = '仅在远程首次关联且设备已配对时，在浏览器电脑关闭剪贴板同步和历史，运行 "$HOME/.local/bin/gemux-host-connector"。请我在「连接 → Gemini MCP」核对设备和请求号，60 秒内允许领取一次。由本人粘贴到官方页面并授权，之后清除剪贴板。不要读取剪贴板内容。'
-const verify = '两端就绪后，从原 Agent 会话发起隔离工作树的只读委派，核对原生领取、读取结果与原会话收件。'
+const browser = '检查专用空间和 Google 登录。复用已关联的应用。如需关联，先关闭剪贴板历史和同步。引导我在「连接 → Gemini MCP → 自定义应用」第 2 步点击「复制 MCP 链接」，核对目标电脑并确认。远程地址写入已配对的浏览器电脑。由本人在 Gemini 官方页面粘贴、核实域名和工具后确认关联，再清空剪贴板。不要读取剪贴板。'
+const associate = '仅在远程复制不可用且设备已配对时，在浏览器电脑运行 "$HOME/.local/bin/gemux-host-connector"。请我在「连接 → Gemini MCP」核对设备和请求号，60 秒内允许领取一次。'
+const permissions = '无人值守必查。关联后引导本人核实可信的服务器与操作清单，在 Gemini「关联应用 → Gemux → 可执行的操作 → 写入/删除」将整组设为「始终允许」，展开逐项核对（当前 9 项，以实际为准）。这会减少逐次确认，任务权限仍受 gemux 限制。不得代为授权。选项缺失或仍需确认时报告待办。'
+const trial = '先核实适配器已加载及当前委派方式，在仅授权只读的隔离工作树生成随机 probe.txt。自动委派时在原会话直接输入普通文本“请仅读取 probe.txt 并逐字返回首行”，不要添加命令前缀。只支持或只获准手动委派时用 /gemux --readonly，并标注自动委派未验证。'
+const verify = '两端就绪后，先打开 /?page=overview&setup=1&focus=task。' + trial +
+  '勿在消息中透露答案。分别核对原生领取、文件比对、原会话收件、终端是否只展示一次和上游模型调用。Token 用量无证据时标为未核实。'
+const progress = '先用 Agent 原生执行计划列出适用步骤（环境、初始化、网络、首登、Agent、Host、配对、关联、验证、报告），不支持时使用待办清单。每步核实后更新，登录和授权标为等待本人操作。'
+const visual = '按实际管理地址拼接路径，可访问后在用户电脑打开 /?page=connect&setup=1&focus=agent，随执行步骤在同一标签切换 focus 为 network、host、browser、gemini、verify。无法操作该电脑时提供可点击的私有链接。'
+const handback = '无论成功、失败或中断，都在原会话主动输出部署报告。优先给出可点击的常规后台链接和访问条件，缺失时说明原因。列出管理员及首登说明、版本、委派方式、日常用法、实测结果和待办。不得输出凭据。'
+const installReport = '开发机执行 gemux --report --config FILE --env-file FILE --state-dir DIR/state，核对 managementUrl。远程优先使用开发机 Tailscale 私网地址，勿给远程用户回环地址。打开 /?page=connect&focus=report。' + handback
 
 const installs = {
   auto: ['请自动判断本机或远程开发，检查两端执行权限，安装并配置 gemux。', ...devSetup,
     '若无权操作另一端，先完成本端，再生成仅含剩余步骤的另一端安装 Prompt。',
-    ...hostSetup, localHost, remoteHost + pair, resume, browser, associate, verify],
+    ...hostSetup, '仅执行匹配的本机或远程步骤。' + localHost, remoteHost + pair, resume, browser, associate, permissions, verify],
   local: ['请在本机完成 gemux 一体化安装。', plan, service, '预览时附 --public-origin HTTPS_ORIGIN，复用现有入口。只有需要 Funnel 时才应用公网映射。',
-    apply, mapping, ...hostSetup, localHost, resume, browser, verify],
-  dev: ['请仅配置 gemux 远程开发主机。', ...devSetup, '浏览器设备未就绪时提供浏览器端接续 Prompt。', verify],
+    apply, mapping, ...hostSetup, localHost, resume, browser, permissions, verify],
+  dev: ['请仅配置 gemux 远程开发主机。', ...devSetup, '浏览器设备未就绪时提供浏览器端接续 Prompt。', permissions, verify],
   client: ['请仅在 Ego Lite 电脑上配置 gemux Host。无需安装完整服务端。', ...hostSetup,
-    remoteHost, pair, resume, browser, associate, '打开私有管理页，交由开发端完成隔离委派验证。'],
+    remoteHost, pair, resume, browser, associate, permissions, '打开私有管理页，交由开发端完成隔离委派验证。'],
 }
 
 const networkSteps = {
@@ -66,11 +73,11 @@ function repairSteps(key, facts) {
       return ['请核实开发机的 Gemini MCP 入口。', facts.tunnel === true ?
         '上次 HTTPS 检查通过，请复用原入口并重新检查。' : '公网连通性待核实。检查原有 HTTPS 入口与证书，不因短暂中断更换地址。',
         facts.primaryLinked === true ? '历史上有过原生领取记录，仍需核对当前应用关联。' :
-          '核实专用空间的应用关联及提及名，区分公网可达与原生领取。', verify]
+          '核实专用空间的应用关联及提及名，区分公网可达与原生领取。', browser, permissions, verify]
     case 'browser':
       return ['请在浏览器电脑上核查 Ego Lite。', facts.web === true ?
         '曾检测到网页执行通道，继续检查实际页面控制和登录状态。' : '先确认用户会话、浏览器与 ego-browser 是否可用。',
-        '保护原标签页、草稿及已有聊天，勿重复投递。', browser]
+        '保护原标签页、草稿及已有聊天，勿重复投递。', browser, permissions]
     case 'network':
       return ['请检查开发机的 Tailscale 连接。', typeof state === 'string' && Object.hasOwn(networkSteps, state) ?
         networkSteps[state] : '网络状态待核实。检查服务、版本及登录状态。',
@@ -90,13 +97,21 @@ function repairSteps(key, facts) {
 export function buildPrompt(key, facts = {}) {
   if (key === 'verify') return [
     '请在获准的开发机上仅验证 gemux 只读委派，不修改服务配置或业务文件。',
-    '1. 使用专门的临时 Git 工作树及其中的原生 Agent 会话。生成内容随机的 probe.txt，勿把答案放入委派消息。',
-    '2. 从该会话向 Gemini 发起一次只读委派，要求读取该文件首行并原样返回。无法在隔离环境委派时报告阻塞原因，勿改用业务目录。',
+    permissions,
+    '1. 使用专门的临时 Git 工作树及其中的原生 Agent 会话。勿把答案放入委派消息。',
+    '2. ' + trial + ' 无法隔离时报告阻塞原因，勿改用业务目录。',
     '3. 核实 claim_turn、batch_read、submit_turn 的真实记录，比对返回值。不要用模拟结果或上游代读代替。',
-    '4. 分别报告文件比对、原会话收件和终端显示的证据，未观察到的结果标记为未知。只清理本次创建的临时数据，不输出密钥或完整 MCP 地址。',
+    '4. 分别报告文件比对、原会话收件、终端显示、上游推理调用和 Token 用量的证据，未观察到的结果标记为未知。只清理本次创建的临时数据，不输出密钥或完整 MCP 地址。',
   ].join('\n')
   const [goal, ...steps] = Object.hasOwn(installs, key) ? installs[key] : repairSteps(key === 'repair' ? repairKey(facts) : key, facts)
-  return [goal, source, safety, '', ...steps.map((s, i) => (i + 1) + '. ' + s), '', report].join('\n')
+  const installing = Object.hasOwn(installs, key)
+  const planSteps = [...steps]
+  if (installing) {
+    planSteps.unshift(progress + (key === 'client' ? '' : '新装默认自动委派，先说明哪些普通输入会交给 Gemini Web。升级保留原策略，避免在安装会话中误触发委派。'))
+    planSteps.splice(key === 'client' ? 1 : planSteps.indexOf(apply) + 2, 0, visual)
+  }
+  const finish = !installing ? report : key === 'client' ? handback : installReport
+  return [goal, source, safety, '', ...planSteps.map((s, i) => (i + 1) + '. ' + s), '', finish].join('\n')
 }
 
 export function promptGuide(u, key = 'auto') {

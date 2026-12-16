@@ -489,6 +489,24 @@ it('denies ambiguous template matches and applies exclusions even through nested
   manager.close()
 })
 
+it('keeps active and registered agents on their initial mode across default changes, reload and restart', async t => {
+  const automatic = writable
+    .replace('server:', 'server:\n  delegation: auto\n  default_delegation: auto')
+    .replace('  sample:', '  sample:\n    delegation: auto')
+  const { path } = await fixture(t, automatic)
+  const manager = await ConfigManager.open(path, { env })
+  t.onTestFinished(() => manager.close())
+  const active = manager.lease('host', 'sample', 'readonly', undefined, 'auto')
+  await manager.edit(['server', 'default_delegation'], 'off')
+  expect(active.revoked).toBe(false)
+  expect(manager.current.server.default_delegation).toBe('off')
+  expect(manager.current.upstream_agents[0].delegation).toBe('auto')
+  const restarted = await ConfigManager.open(path, { env })
+  t.onTestFinished(() => restarted.close())
+  expect(restarted.current.upstream_agents[0].delegation).toBe('auto')
+  restarted.lease('host', 'sample', 'readonly', undefined, 'auto').close()
+})
+
 it('requires the explicit auto policy at every layer and a trusted project before automatic admission', async t => {
   const automatic = writable
     .replace('server:', 'server:\n  delegation: auto')

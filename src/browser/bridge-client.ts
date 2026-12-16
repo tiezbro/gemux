@@ -148,6 +148,10 @@ export class BridgeClient {
     }
     // An older peer validates an exact poll shape. Do not retry a poll that may have consumed a wake.
     if (op === 'poll' && challenge.headers.get('x-gemux-tab-limit') !== '1') extra = undefined
+    if (op === 'poll' && extra && challenge.headers.get('x-gemux-clipboard') !== '1') {
+      const { clipboard: _, ...legacy } = extra as { clipboard?: boolean }
+      extra = legacy
+    }
     if (op === 'active' && challenge.headers.get('x-gemux-page-settled') !== '1' && extra) {
       const { settled: _, ...legacy } = extra as { settled?: boolean }
       extra = legacy
@@ -198,7 +202,17 @@ export class BridgeClient {
   }
 
   /** Poll even during model generation to maintain exclusive host ownership. */
-  poll(tabLimit?: number) { return this.#rpc<BridgeJob | null>('poll', undefined, { tabLimit }) }
+  async poll(tabLimit?: number, acceptCopy = false): Promise<BridgeJob | null> {
+    const clipboard = !!this.#peer && acceptCopy
+    const result = await this.#rpc<BridgeJob | null | { clipboard:string; id:string; until:number }>(
+      'poll', undefined, { tabLimit, clipboard:clipboard || undefined })
+    if (!result || !('clipboard' in result)) return result
+    if (!clipboard || !/^[a-f0-9]{24}$/.test(result.id) || !Number.isSafeInteger(result.until) ||
+        result.until <= Date.now()) throw problem('CONNECTOR_EXPIRED')
+    const copied = await copySealedConnector(result.clipboard,this.#key,this.#channel,result.id).then(()=>true,()=>false)
+    await this.#rpc('clipboard-result',undefined,{id:result.id,copied})
+    return null
+  }
   blocked(reason: HostBlock) { return this.#rpc<void>('blocked', undefined, { reason }) }
   arm(job: BridgeJob, pageId: string) { return this.#rpc<BridgeArm>('arm', job, { pageId }) }
   archived(bindingIds: string[], tabs?: number) {

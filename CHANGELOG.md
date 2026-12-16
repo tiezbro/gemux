@@ -1,5 +1,27 @@
 # gemux releases
 
+## v0.3.1 · 2026-12-16
+
+### 中文
+
+- 安装 Agent 按计划逐步引导，结束时在原对话交付后台链接、访问条件、验证结果和待办。远程访问继续使用 Tailscale 私网。
+- 初始化完成后自动隐藏引导，重启后仍保留完成状态。弹窗宽度统一为最大 750px，窄屏自适应。
+- 新安装默认自动委派。支持的 Agent 会把符合条件的普通输入和授权范围内的任务内容交给 Gemini Web。已有用户升级保留原委派行为。
+- 全局默认值仅用于新接入的 Agent。先勾选「应用到全部」再点选模式，可批量修改已有 Agent。也可以在「连接」中逐个选择关闭、手动或自动。
+- 「连接」页将 HTTPS 连通和 Gemini 实际领取分开显示。关联时可直接将 MCP 链接复制到已配对的浏览器电脑，核对目标后再粘贴。关联后按指引检查全部操作权限。
+- 用自然语言单独验证自动委派。交还浏览器后，Host 会尝试恢复缺失的 Gemini 首页。gemux 提供应用图标，实际展示取决于客户端支持。
+
+### English
+
+- Follow the installing agent’s plan and get the console link, access instructions, verified results and next steps in the original conversation. Remote management stays on the private Tailscale network.
+- Setup indicators disappear after confirmed delivery and stay hidden across restarts. Dialogs adapt to narrow screens and share a 750px maximum width.
+- New installations default to automatic delegation. Supported agents forward eligible text and authorized task context to Gemini Web. Upgrades preserve existing delegation behavior.
+- The global default applies to newly connected agents. Check **Apply to all** before selecting a mode to update existing agents too. Choose Off, Manual or Automatic for individual agents in Connections.
+- Connections distinguishes HTTPS reachability from an actual Gemini claim. Confirm the destination to copy the MCP link to your paired browser computer, then review all action permissions after linking.
+- Verify automatic delegation with plain text. Host can restore a missing Gemini home tab after control returns. Clients that support MCP icons can display the gemux logo.
+
+[中文配置指南](https://github.com/tiezbro/gemux/blob/v0.3.1/README.zh-CN.md#setup) · [Setup guide](https://github.com/tiezbro/gemux/tree/v0.3.1#setup)
+
 ## v0.3.0 · 2026-12-16
 
 ### 中文
