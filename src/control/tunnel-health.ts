@@ -2,10 +2,12 @@ import { randomBytes } from 'node:crypto'
 import { lookup } from 'node:dns'
 import https from 'node:https'
 import { BlockList, isIP, type LookupFunction } from 'node:net'
-import type { Config } from '../config/schema.js'
+import { privateOrigin, type Config } from '../config/schema.js'
 import { connectorOrigin } from '../control-web/connector.js'
+import { tailscaleStatus } from '../hosts/tailscale.js'
 
 type Probe = (url: URL, signal: AbortSignal) => Promise<boolean>
+type Target = Pick<Config, 'bridge' | 'tunnel'> & Partial<Pick<Config, 'server'>>
 
 // The console cannot choose a target. Reject private, link-local and
 // special-use addresses at connection time, without a second DNS lookup.
@@ -22,11 +24,23 @@ for (const [base, bits] of [
   ['2001::', 23], ['2001:db8::', 32], ['2002::', 16], ['3fff::', 20],
 ] as const) excluded.addSubnet(base, bits, 'ipv6')
 
-const publicLookup: LookupFunction = (host, options, callback) => {
-  lookup(host, { all: true }, (err, addresses) => {
+const fakeIP = new BlockList()
+fakeIP.addSubnet('198.18.0.0', 15)
+
+function publicLookup(funnelPort: number | undefined, signal: AbortSignal): LookupFunction {
+  return (host, options, callback) => lookup(host, { all: true }, async (err, addresses) => {
     if (err) return callback(err, '')
     const routes = addresses.filter(({ address, family }) => family === 4 ? !excluded.check(address) :
       family === 6 && publicV6.check(address, 'ipv6') && !excluded.check(address, 'ipv6'))
+    // A router may synthesize a single benchmarking address for a public
+    // hostname. Accept that answer only for our own verified TLS forward.
+    // Never re-resolve it or treat a MagicDNS / private address as public.
+    if (!routes.length && funnelPort && addresses.length === 1 && addresses[0].family === 4 &&
+        fakeIP.check(addresses[0].address) && !signal.aborted) {
+      const local = await tailscaleStatus({mcpPort: funnelPort}).catch(() => undefined)
+      if (local?.state === 'online' && local.dnsName === host && local.funnel === true &&
+          !local.funnelConflict && (local.mcpPort ?? 8787) === funnelPort && !signal.aborted) routes.push(addresses[0])
+    }
     if (!routes.length) return callback(new Error('NO_PUBLIC_ROUTE'), '')
     if (options.all) return callback(null, routes)
     callback(null, routes[0].address, routes[0].family)
@@ -35,9 +49,9 @@ const publicLookup: LookupFunction = (host, options, callback) => {
 
 // Node's HTTPS client does not follow redirects. Do not inherit cookies,
 // credentials, application headers, an agent or an existing connection.
-const probe: Probe = (url, signal) => new Promise(resolve => {
+const probe = (url: URL, signal: AbortSignal, funnelPort?: number) => new Promise<boolean>(resolve => {
   const req = https.get(url, {
-    agent: false, signal, lookup: publicLookup, rejectUnauthorized: true,
+    agent: false, signal, lookup: publicLookup(funnelPort, signal), rejectUnauthorized: true,
     headers: { 'Cache-Control': 'no-store' },
   }, response => {
     // A proxy may change framing. Require a complete, empty denial and
@@ -58,8 +72,13 @@ export class TunnelHealth {
   #passed = false
   #checkedAt = -Infinity
 
-  constructor(config: Pick<Config, 'bridge' | 'tunnel'>, private readonly send: Probe = probe) {
+  readonly #send: Probe
+
+  constructor(config: Target, send?: Probe) {
     const site = connectorOrigin(config)
+    const funnelPort = config.server?.public_host === '127.0.0.1' && config.tunnel.mode === 'off' &&
+      site && privateOrigin.safeParse(site + ':8443').success ? config.server.public_port : undefined
+    this.#send = send ?? ((url, signal) => probe(url, signal, funnelPort))
     if (!site) return
     const host = new URL(site).hostname
     // IP literals bypass Node's lookup hook. A public TLS name is required.
@@ -85,7 +104,7 @@ export class TunnelHealth {
     const path = '/mcp/' + randomBytes(32).toString('hex')
     const attempt = this.#pending = { path, observed: false }
     const signal = AbortSignal.any([this.#abort.signal, AbortSignal.timeout(6_000)])
-    this.#request = this.send(new URL(path, this.#site), signal)
+    this.#request = this.#send(new URL(path, this.#site), signal)
       .catch(() => false)
       .then(ok => { this.#passed = ok && attempt.observed && !signal.aborted })
       .finally(() => {

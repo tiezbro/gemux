@@ -55,8 +55,8 @@ jobs:
         run: |
           set -euo pipefail
           cd release
-          PORTABLE="${FILE%.tgz}-portable.tar.gz"
-          sha256sum "$FILE" "$PORTABLE" | cmp - SHA256SUMS
+          assets=("$FILE" "${FILE%.tgz}-portable.tar.gz" "gemux-host-${GITHUB_REF_NAME#v}-"{darwin,linux}-{arm64,x64}.tar.gz)
+          sha256sum "${assets[@]}" | cmp - SHA256SUMS
           tar -xOf "$FILE" package/package.json | node --input-type=module -e '
             import { readFileSync } from "node:fs"
             const p = JSON.parse(readFileSync(0))
@@ -92,16 +92,16 @@ jobs:
           awk -v tag="$tag" '/^## / { active = ($2 == tag); next } active' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
           test -s "$RUNNER_TEMP/notes.md"
           cd release
-          PORTABLE="${FILE%.tgz}-portable.tar.gz"
-          sha256sum "$FILE" "$PORTABLE" | cmp - SHA256SUMS
+          assets=("$FILE" "${FILE%.tgz}-portable.tar.gz" "gemux-host-${GITHUB_REF_NAME#v}-"{darwin,linux}-{arm64,x64}.tar.gz)
+          sha256sum "${assets[@]}" | cmp - SHA256SUMS
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$tag" "$FILE" "$PORTABLE" SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag \
+            gh release create "$tag" "${assets[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag \
               --title "gemux $tag" --notes-file "$RUNNER_TEMP/notes.md"
           fi
-          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$FILE" --pattern "$PORTABLE" --pattern SHA256SUMS --dir "$RUNNER_TEMP/download"
-          cmp "$FILE" "$RUNNER_TEMP/download/$FILE"
-          cmp "$PORTABLE" "$RUNNER_TEMP/download/$PORTABLE"
-          cmp SHA256SUMS "$RUNNER_TEMP/download/SHA256SUMS"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/download"
+          for file in "${assets[@]}" SHA256SUMS; do
+            cmp "$file" "$RUNNER_TEMP/download/$file"
+          done
 
   npm:
     name: Publish the same archive to npm with OIDC
@@ -131,8 +131,8 @@ jobs:
         run: |
           set -euo pipefail
           cd release
-          PORTABLE="${FILE%.tgz}-portable.tar.gz"
-          sha256sum "$FILE" "$PORTABLE" | cmp - SHA256SUMS
+          assets=("$FILE" "${FILE%.tgz}-portable.tar.gz" "gemux-host-${GITHUB_REF_NAME#v}-"{darwin,linux}-{arm64,x64}.tar.gz)
+          sha256sum "${assets[@]}" | cmp - SHA256SUMS
           test "$INTEGRITY" = "sha512-$(openssl dgst -sha512 -binary "$FILE" | openssl base64 -A)"
           version="${GITHUB_REF_NAME#v}"
           status=$(curl --silent --show-error --output "$RUNNER_TEMP/packument.json" --write-out '%{http_code}' "https://registry.npmjs.org/@tiezbro%2fgemux/$version")

@@ -335,7 +335,12 @@ function run() {
     requireFact(existing ? read(metadata) === JSON.stringify(existing) : !stat(metadata), 'SERVICE_CHANGED')
     const releases = { ...existing?.releases }
     const configs = { ...existing?.configs }
-    if (plan) configs[id] = { configPath: args[1], envFile: args[2] === '--env-file' ? args[3] : undefined }
+    if (plan) configs[id] = {
+      configPath: args[1], envFile: args[2] === '--env-file' ? args[3] : undefined,
+      // --setup may have installed a native loader from this exact package
+      // before the service-owned current link existed.
+      sourceCli: realpathSync(plan.files.get('dist/cli.js')),
+    }
     const saved = existing && backup(paths)
     mkdirSync(dirname(unit), { recursive: true, mode: 0o700 })
     if (plan) releases[id] = stage(root, id, plan, candidate)

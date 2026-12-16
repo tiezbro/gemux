@@ -2,18 +2,19 @@ import assert from 'node:assert/strict'
 
 export const webFiles = {
   ...Object.fromEntries([
-    'index.html', 'console.css', 'app.js', 'ui.js', 'settings.js', 'overview.js', 'connections.js',
+    'index.html', 'console.css', 'app.js', 'ui.js', 'settings.js', 'overview.js', 'connections.js', 'prompts.js',
   ].map(name => [name, 'src/control-ui/' + name])),
   'gemux.png': 'assets/readme/gemux.png',
 }
 
 export const publicFiles = [
   'LICENSE', 'NOTICE', 'SECURITY.md', 'CHANGELOG.md', 'README.md', 'README.zh-CN.md', 'gemux.example.yaml',
-  'scripts/user-service.mjs', 'scripts/ego-host.mjs', 'scripts/ego-worker.mjs',
+  'scripts/user-service.mjs', 'scripts/ego-host.mjs', 'scripts/ego-worker.mjs', 'scripts/host-service.mjs', 'scripts/host-pair.mjs', 'scripts/host-connector.mjs',
   'examples/operations.md', 'examples/stdio/README.md', 'examples/pi/gemux.js', 'examples/pi/README.md',
   'examples/omp/gemux.js', 'examples/hermes/plugin.yaml', 'examples/hermes/__init__.py',
   'examples/hermes/north.mjs', 'examples/hermes/README.md', 'examples/omp/README.md',
-  ...['checks', 'connections', 'gemux', 'handoff', 'model', 'overview', 'preferences', 'timeline']
+  ...['approve', 'checks', 'connections', 'connector', 'gemux', 'handoff', 'model', 'network',
+    'overview', 'pair', 'preferences', 'report', 'timeline', 'wizard']
     .map(name => 'assets/readme/' + name + '.png'),
   ...['architecture', 'connections', 'delegation', 'session']
     .flatMap(name => ['.svg', '.zh-CN.svg'].map(ext => 'assets/readme/' + name + ext)),

@@ -744,3 +744,51 @@ it('shows the known Google pause in authenticated diagnostics, never in aggregat
   const { checks } = await (await api.request('/diagnostics')).json()
   expect(checks).toContainEqual(expect.objectContaining({ id:'executor', status:'blocked', detail:state.executorIssue }))
 })
+
+it('distinguishes configured remote access, current device connectivity and private network evidence', async t => {
+  const { config, store, engine } = await openApi(t, source +
+    'bridge: { port: 8791, private_origin: "https://dev.demo.ts.net:8443" }\n')
+  const { createConsoleApi } = await import('../src/control/console.js')
+  const network = vi.fn(async () => ({ state:'online' as const, version:'1.92.0', dnsName:'private.demo.ts.net', serve:true }))
+  const app = createConsoleApi({config,store,engine,network})
+  const view = async () => (await app.request('/overview')).json()
+  expect((await view()).connections).toMatchObject({mode:'remote',network:{state:'unknown'}})
+  await app.request('/hosts')
+  const data = await view()
+  expect(data.connections).toMatchObject({mode:'remote',network:{state:'online',serve:true},host:{online:false,paired:false}})
+  expect(JSON.stringify(data)).not.toContain('private.demo.ts.net')
+  expect(network).toHaveBeenCalledTimes(1)
+  expect((await app.request('/device',{method:'POST',body:JSON.stringify({action:'approve'})})).status).toBeGreaterThanOrEqual(400)
+})
+
+it('requires a deliberate Host confirmation and keeps revocation available during interrupted work', async t => {
+  const { config, store, engine, stateDir } = await openApi(t, source +
+    'bridge: {port: 8791, private_origin: "https://dev.demo.ts.net:8443"}\n')
+  const { createConsoleApi } = await import('../src/control/console.js')
+  const { HostBridge } = await import('../src/browser/bridge.js')
+  const { HostPairs } = await import('../src/browser/host-pairs.js')
+  const { randomBytes } = await import('node:crypto')
+  const pairs = await HostPairs.open(stateDir)
+  const secret = () => randomBytes(32).toString('hex')
+  const bridge = new HostBridge({token:secret(), pages:store.pages, pairs})
+  const app = createConsoleApi({config, store, engine, bridge})
+  const post = (record: object) => app.request('/device', {
+    method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(record),
+  })
+  const candidate = {name:'computer', token:secret(), account:secret(), version:'0.2.0'}
+  const {id} = pairs.offer('peer',candidate)
+  const pending = await (await app.request('/overview')).json()
+  expect(pending.connections.host.pending).toMatchObject([{id}])
+  for (const value of [candidate.token,candidate.account]) expect(JSON.stringify(pending)).not.toContain(value)
+  expect((await post({action:'approve',id,previous:null})).status).toBe(200)
+  expect(pairs.keyFor('peer')).toBeUndefined()
+  pairs.offer('peer',{...candidate,activate:true})
+  expect(pairs.keyFor('peer')).toBe(candidate.token)
+  const identity = secret()
+  const { binding_id } = store.bind({identity, tree_id:'demo'})
+  store.pages.save(binding_id,{pending:true,archived:false})
+  expect((await post({action:'revoke',id})).status).toBe(200)
+  expect(pairs.keyFor('peer')).toBeUndefined()
+  expect(store.pages.load(binding_id)?.pending).toBe(true)
+  expect((await post({action:'revoke',id})).status).toBe(400)
+})

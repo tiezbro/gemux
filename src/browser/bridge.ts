@@ -6,7 +6,10 @@ import { fixedChecks, type HostCheck } from '../gatekeeper/host-check.js'
 import type { TurnDispatcher, Wake, WebContext } from './dispatcher.js'
 import type { PageStore } from './pages.js'
 import { hostBlocks, type HostBlock, type BridgeJob, type BridgeReply } from './bridge-client.js'
-import { listenHost } from './bridge-http.js'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { HostPairs } from './host-pairs.js'
+import type { ConnectorClaim } from '../hosts/connector-claim.js'
+import { authenticatedHost, listenHost } from './bridge-http.js'
 
 type EventKind = 'armed' | 'confirmed' | 'lost' | 'retired' | 'refused'
 type Event = Pick<BridgeJob, 'stage_id' | 'binding_id' | 'delegation_id'> &
@@ -25,6 +28,7 @@ export interface HostBridgeOptions {
   maxTabs?: number
   capacity?: number
   checks?: readonly HostCheck[]
+  pairs?: HostPairs
   onConnect?: () => void
   /** Private operational callbacks. Never forward IDs, page text or raw arguments to logs. */
   allowTool?: (event: Omit<ToolEvent, 'result'>) => boolean
@@ -37,6 +41,8 @@ const stage = { ...host, stage_id: z.string().min(1).max(128), binding_id: z.str
 const page = { ...stage, pageId: z.string().regex(/^[a-zA-Z0-9_.:-]{1,256}$/) }
 const chat = { ...page, chatId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) }
 const message = z.discriminatedUnion('op', [
+  z.strictObject({ op: z.literal('connector-request'), ...host }),
+  z.strictObject({ op: z.literal('connector-claim'), ...host, id: z.string().regex(/^[a-f0-9]{24}$/) }),
   z.strictObject({ op: z.literal('blocked'), ...host, reason: z.enum(hostBlocks) }),
   z.strictObject({ op: z.literal('poll'), ...host, tabLimit: z.int().min(1).max(4096).optional() }),
   z.strictObject({ op: z.literal('arm'), ...page }),
@@ -99,6 +105,67 @@ export class HostBridge implements TurnDispatcher {
     }
   }
 
+  private connector?: ConnectorClaim
+  attachConnector(connector: ConnectorClaim) { this.connector = connector }
+  private readonly exchange = authenticatedHost((body,key) => this.request(body,key))
+
+  get devices() { return this.options.pairs?.snapshot() }
+  get lastHeartbeat() { return this.seen || undefined }
+
+  changeDevice(input: unknown) {
+    const pairs = this.options.pairs
+    if (!pairs) throw problem('NO_REMOTE_HOST')
+    const previous = this.devices?.current?.id
+    const snapshot = pairs.change(input, () => !this.live.size)
+    if (previous !== snapshot.current?.id) this.resetChannel()
+    return snapshot
+  }
+
+  private resetChannel() {
+    this.connector?.clear()
+    this.seen = 0
+    this.lastBlock = undefined
+    this.expire()
+  }
+
+  /** Only mounted by the protected Serve gateway. No MCP or admin proxy. */
+  async remote(req: IncomingMessage, res: ServerResponse, identity: string) {
+    const pairs = this.options.pairs
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('Content-Type', 'application/json')
+    try {
+      if (!pairs || !identity || req.headers.origin || req.headers.referer) throw problem('FORBIDDEN')
+      if (req.url === '/host/discover' && req.method === 'GET') {
+        res.end(JSON.stringify({ service:'gemux', protocol:1 }))
+        return
+      }
+      if (req.url === '/host/pair' && req.method === 'POST' && req.headers['content-type'] === 'application/json') {
+        const bytes = Number(req.headers['content-length'])
+        if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > 1024 || req.headers['transfer-encoding']) throw problem('INVALID_REQUEST')
+        const parts: Buffer[] = []
+        for await (const part of req) parts.push(part)
+        const body = Buffer.concat(parts)
+        if (body.length !== bytes) throw problem('INVALID_REQUEST')
+        const before = pairs.keyFor(identity)
+        const reply = pairs.offer(identity, JSON.parse(body.toString('utf8')), () => !this.live.size)
+        if (before !== pairs.keyFor(identity)) this.resetChannel()
+        res.end(JSON.stringify(reply))
+        return
+      }
+      if (req.url === '/bridge' && (req.method === 'GET' || req.method === 'POST')) {
+        await this.exchange(req,res,() => pairs.keyFor(identity))
+        return
+      }
+    } catch (e) {
+      if (res.headersSent) return void res.destroy()
+      if (e instanceof Error && 'code' in e && e.code === 'STAGE_BUSY') {
+        res.writeHead(503).end()
+        return
+      }
+    }
+    res.writeHead(403).end()
+  }
+
   get hostTabLimit() { return this.connected ? this.hostLimit : undefined }
   private get tabLimit() {
     const configured = this.options.maxTabs
@@ -112,13 +179,16 @@ export class HostBridge implements TurnDispatcher {
 
   async listen({ port }: { port: number }) {
     if (this.endpoint) throw problem('BRIDGE_IN_USE')
-    this.endpoint = await listenHost(this.#key, port, body => this.request(body))
+    const pairs = this.options.pairs
+    this.endpoint = await listenHost(this.#key, port, body => this.request(body), () =>
+      !pairs || pairs.acceptsLegacy ? this.#key : pairs.localKey)
     this.watch = setInterval(() => this.expire(), 1000)
     this.watch.unref()
     return this.endpoint.url
   }
 
   async close() {
+    this.connector?.clear()
     clearInterval(this.watch)
     const endpoint = this.endpoint
     this.endpoint = undefined
@@ -237,11 +307,17 @@ export class HostBridge implements TurnDispatcher {
     return null
   }
 
-  private async request(body: unknown) {
+  private async request(body: unknown, remoteKey?: string) {
     const parsed = message.safeParse(body)
     if (!parsed.success) throw problem('INVALID_REQUEST')
     const msg = parsed.data
     this.expire()
+    if (msg.op === 'connector-request' || msg.op === 'connector-claim') {
+      const device = this.devices?.current
+      if (!remoteKey || !device || device.local || !this.connector) throw problem('FORBIDDEN')
+      return msg.op === 'connector-request' ? this.connector.start(msg.channel,device.id) :
+        this.connector.take(msg.channel,device.id,msg.id,remoteKey)
+    }
     if (msg.op === 'blocked') {
       if (this.channel && this.channel !== msg.channel) throw problem('BRIDGE_IN_USE')
       // A notice is not authority to revoke another job or force a handoff.

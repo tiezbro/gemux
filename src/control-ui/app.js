@@ -9,7 +9,7 @@ const sheet = document.querySelector('#sheet')
 const toast = document.querySelector('#toast')
 const pages = {
   overview: ['概览', 'home', overview],
-  connect: ['接入', 'plug', connections],
+  connect: ['连接', 'plug', connections],
   settings: ['设置', 'settings', settings],
 }
 const modes = matchMedia('(prefers-color-scheme: dark)')
@@ -153,6 +153,9 @@ const messages = {
   NOT_FOUND: '记录已失效，请重新读取。',
   INVALID_CONFIG: '配置未通过校验，请检查数值、目录和依赖关系。',
   INVALID_WEB_PREFERENCES: '请选择受支持的 Task 模型。',
+  STAGE_BUSY: '仍有在途或待核实的工作。请先查看任务状态，再更换设备。',
+  PAIRING_CHANGED: '配对请求已过期或目标发生变化。请刷新设备。',
+  NO_REMOTE_HOST: '服务主机尚未启用私有设备通道。',
   CONFIG_CONFLICT: '配置与预览不符。请重新读取，并核对是否已有更新或同名配置。',
   STALE_CONFIG: '配置版本已变化。请重新读取后再编辑。',
   UNSUPPORTED_EDIT: '不允许此项修改，请核对主机已批准的目录或预设。',
@@ -304,12 +307,13 @@ function accountDialog(change) {
   const form = el('form', { id: 'account', method: 'post' },
     el('label', { class: change ? 'sr-only' : 'field' }, span('label', '账号'),
       el('input', { name: 'username', value: 'admin', autocomplete: 'username', readonly: true, tabindex: '-1' })),
-    change && note(initial ? '为 admin 设置新密码后即可进入控制台。'
+    change && note(initial ? '首次登录必须为 admin 设置新密码，保存后才能管理服务。'
       : '保存后，其他浏览器需要重新登录。'),
     !initial && passwordField('currentPassword', change ? '当前密码' : '密码', true),
     change && passwordField('newPassword', '新密码', initial),
     change && passwordField('confirmation', '确认新密码'),
-    change && note('请输入 8 至 128 个字符。'))
+    change ? note('请输入 8 至 128 个字符。')
+      : note('首次设置可用 888888 申请确认。核实当前浏览器后，必须设置新密码才能管理服务。'))
   const errorAt = (input, message) => {
     const alert = sheet.querySelector('#dialog-error')
     alert.textContent = message
@@ -389,7 +393,8 @@ function passwordSetup() {
   dialog('确认首次登录', [
     el('p', {}, '仅首次设置需要在服务主机上确认当前浏览器。确认后会自动进入密码设置。'),
     div('inset setup-code', span('sub', '设备码'), code),
-    note('正在等待确认。你也可以退出，将原控制台登录码填入密码框重新登录。'),
+    note('核对设备码后，请在开发机运行下方命令。使用自定义状态目录时请替换路径。'),
+    el('pre', {}, 'gemux --approve-setup ' + id + ' --state-dir "$HOME/.gemux-local/state"'),
   ], [button('退出登录', signOut), copy], { parent: signOut })
 }
 
@@ -482,7 +487,7 @@ function render() {
       div('row', dataReady && button('首次设置', () => setup(u), 'wand', 'link'),
         button('刷新', () => load(true), 'refresh', 'link'), button('帮助', () => help('使用帮助',
           '在上游 Agent 发起任务和处理交接。控制台仅用于观察委派、配置接入和排查问题。',
-          [['概览', '按 / 搜索，方向键切换视图或任务'], ['接入', '核实宿主、执行通道和 HTTPS 入口'], ['设置', '预览修改、保存或恢复备份']]), 'help', 'link'))))
+          [['概览', '按 / 搜索，方向键切换视图或任务'], ['连接', '核实宿主、执行通道和 HTTPS 入口'], ['设置', '预览修改、保存或恢复备份']]), 'help', 'link'))))
   const bodyNode = root.querySelector('.detail-body')
   if (bodyNode) bodyNode.dataset.task = u.selected
   const drawer = root.querySelector('#drawer')
@@ -515,7 +520,8 @@ async function load(force = false) {
       const [data, cfg] = await Promise.all([request('overview'), request('config')])
       if (key !== epoch) return
       if (u.page === 'connect' && (force || u.cfg?.revision !== cfg.revision && !u.edits.size && !sheet.open)) {
-        await readClients(u).catch(() => null)
+        const result = await readClients(u).catch(() => null)
+        if (result?.connections) data.connections = result.connections
         if (key !== epoch) return
       }
       u.data = data

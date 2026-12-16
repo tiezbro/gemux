@@ -239,6 +239,10 @@ details { margin-top:16px }
 summary { color:var(--mut); font-weight:560; padding:8px 2px; font-size:14px }
 summary:hover { color:var(--blue) }
 details pre { margin-top:10px }
+.connector-command { display:flex; align-items:center; gap:10px; border-radius:16px; background:var(--inset); padding:8px 10px 8px 15px }
+.connector-command pre { flex:1; min-width:0; margin:0; padding:0 }
+.connector-command .circle { color:var(--blue) }
+.connector-command + [role=status]:not(:empty) { margin-top:6px }
 .diff code { word-break:break-word }
 
 /* The same task selection drives both views and the responsive detail pane. */
@@ -580,4 +584,69 @@ progress::-moz-progress-bar { border-radius:6px; background:currentColor }
 @media(prefers-reduced-motion:reduce) {
   *,*::before,*::after { animation:none!important; transition:none!important; scroll-behavior:auto!important }
   button:active:not(:disabled) { transform:none }
+}
+
+/* Connection map and the five operational panels share the live console. */
+.topology { padding:12px 26px 18px; margin-bottom:18px;
+  background:radial-gradient(#5a88bd24 .85px,transparent 1px) 0 0 / 16px 16px,var(--hero) }
+.path-track { display:flex; align-items:center }
+.path-node { flex:0 0 20%; flex-direction:column; min-width:0; padding:4px; gap:6px }
+.path-icon { display:grid; place-items:center; color:var(--blue); position:relative; background:var(--surface);
+  width:48px; height:48px; border-radius:15px; box-shadow:var(--shadow); border:1px solid var(--edge) }
+.path-icon::after { content:""; position:absolute; bottom:-2px; right:-2px; width:9px; height:9px;
+  border:2px solid var(--surface); border-radius:50%; background:#de8a25 }
+.path-icon.ok::after { background:#20ab77 }
+.path-label { display:grid; min-width:0; line-height:1.55 }
+.path-label b { overflow-wrap:anywhere }
+.path-wire { flex:1; margin-top:-68px; position:relative; border-top:2px dashed #6fa9f9; color:var(--blue) }
+.path-wire svg { position:absolute; top:-8px; right:-4px }
+.path-return { display:flex; justify-content:center; height:15px; border:1px solid #977ce698;
+  border-top:none; margin:0 10% 12px; border-radius:0 0 16px 16px }
+.path-return span { display:flex; align-items:center; gap:6px; background:var(--violetBg); color:var(--violet);
+  border-radius:18px; padding:4px 12px; font-size:12px; align-self:end; transform:translateY(50%) }
+.issue-note { margin:0 0 16px; padding-block:14px }
+.connect-grid { gap:18px; grid-template-columns:minmax(0,1.12fr) minmax(0,1fr) }
+.connect-grid .stack { gap:16px }
+.connect-grid .padded { padding:18px 23px 12px }
+.connect-grid .padded>.between .row { gap:9px }
+.connect-grid .padded>.between .row>.icon { color:var(--blue) }
+.connect-grid h2 { font-size:18px }
+.connect-grid .unit { padding-block:12px; gap:10px }
+.connect-grid .padded>.between:first-child { min-height:32px; margin-bottom:5px }
+.connect-grid .agent-list .symbol { width:38px; height:38px; border-radius:12px }
+.connect-grid .unit>.icon { color:var(--mut) }
+.connect-grid .connection-foot { padding-top:7px; gap:5px 9px }
+.connect-grid .connection-foot .link { font-size:13px }
+.connect-grid .unit .value { font-size:13.5px }
+.connect-grid .agent-list .hint { margin-top:2px; line-height:1.45 }
+.connect-grid+.access-note { margin-top:16px; padding-block:15px }
+.connect-grid+.access-note .note { margin-bottom:0 }
+.connection-title { flex-wrap:wrap }
+.connection-title h1 { margin-right:12px }
+@media(max-width:990px) {
+  .connect-grid .padded { padding-inline:17px }
+  .connect-grid .unit { flex-wrap:wrap }
+  .connect-grid .unit .value { max-width:53% }
+}
+@media(max-width:750px) {
+  .connect-grid { grid-template-columns:minmax(0,1fr) }
+  .connection-title { display:contents }
+  .titlebar:has(.connection-title)>.actions { order:1 }
+  .connection-title>.segment,.connection-title>.sub { order:2 }
+  .connection-title h1 { margin:0 }
+  .titlebar:has(.connection-title) .actions .btn { padding-inline:10px }
+  .topology { padding:12px 16px 20px }
+  .path-track { display:grid }
+  .path-node { flex-direction:row; justify-content:flex-start; text-align:left; gap:13px; padding-left:15px }
+  .path-label { grid-template-columns:auto 1fr; align-items:baseline; gap:0 10px }
+  .path-label b { grid-column:1; grid-row:1 }
+  .path-label .sub:last-child { grid-column:1/-1 }
+  .path-wire { height:10px; border-top:none; width:0; border-left:2px dashed #6fa9f9; margin-left:38px; margin-top:0 }
+  .path-wire svg { display:none }
+  .path-return { border:0; margin-bottom:6px }
+}
+@media(max-width:390px) {
+  .titlebar:has(.connection-title) .actions svg { display:none }
+  .connection-title>.segment .choice { padding-inline:9px }
+  .path-return { margin-inline:0 }
 }

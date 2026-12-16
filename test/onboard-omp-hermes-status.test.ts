@@ -21,10 +21,10 @@ const inventory = (host: string, status: string, extra = {}) =>
 it.each(['omp', 'pi', 'hermes', 'claude', 'codex', 'antigravity'])(
   'separates %s service registration from local file evidence', host => {
     const client = row(host)
-    expect(hostSummary(client, inventory(host, 'absent'))).toContain('服务端已登记 · 客户端未安装')
-    expect(hostSummary(client, inventory(host, 'managed'))).toContain('服务端已登记 · 客户端已安装')
+    expect(hostSummary(client, inventory(host, 'absent'))).toContain('服务端已登记 · 适配器未安装')
+    expect(hostSummary(client, inventory(host, 'managed'))).toContain('服务端已登记 · 适配器已配置')
     for (const state of [undefined, { available: false }, inventory(host, 'invalid'), inventory(host, 'conflict')]) {
-      expect(hostSummary(client, state)).toContain('客户端未能确认')
+      expect(hostSummary(client, state)).toContain('适配器未核实')
     }
     expect(hostSummary(client, inventory(host, 'managed', { agent: 'other' }))).toContain('关联其他 Agent')
   })

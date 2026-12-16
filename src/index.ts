@@ -15,3 +15,5 @@ export { resolveWebPreferences, selectWebPreferences, type WebPreferences } from
 export { runGeminiHost } from './hosts/gemini.js'
 export { HostBridge, type HostBridgeOptions } from './browser/bridge.js'
 export { BridgeClient, type BridgeClientOptions, type BridgeJob, type BridgeReply, type BridgeArm } from './browser/bridge-client.js'
+
+export { privateHosts } from './hosts/host-pair.js'

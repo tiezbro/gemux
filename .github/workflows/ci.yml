@@ -62,6 +62,9 @@ jobs:
             'bridge', 'gemini-host', 'gemini-discovery', 'ego-host-cli', 'ego-native', 'runner',
             'control-runtime', 'control-ui', 'control-web', 'console', 'onboard', 'onboard-managed',
             'stdio', 'user-service', 'portable', 'live-project', 'partial-acceptance', 'acceptance-matrix',
+            'bootstrap', 'bridge-private', 'connection-prompts', 'connector-claim', 'host-bootstrap',
+            'host-package', 'host-pair', 'host-pairing', 'host-service', 'listener-proof',
+            'network-apply', 'onboard-discovery', 'tailscale', 'tunnel-health-funnel',
           ]) assert(suites.has(suite + '.test.ts'), 'Missing required suite: ' + suite)
           JS
       - run: pnpm build
@@ -76,14 +79,109 @@ jobs:
           version=$(node -p "require('./package.json').version")
           cd release
           sha256sum "gemux-$version.tgz" "gemux-$version-portable.tar.gz" > SHA256SUMS
-      - name: Retain the tested package for this commit
+      - name: Stage the verified server archives
         if: github.event_name == 'push' && matrix.os == 'ubuntu-latest' && matrix.node == '24.x'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: staged-${{ github.sha }}-server
+          path: |
+            release/gemux-*.tgz
+            release/gemux-*-portable.tar.gz
+            release/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  host:
+    name: Standalone Host / ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pinned from Node's signed v24.24.0 SHASUMS256.txt (tar.gz).
+        include:
+          - os: macos-15
+            target: darwin-arm64
+            sha256: a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14
+          - os: macos-15-intel
+            target: darwin-x64
+            sha256: 584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
+            sha256: b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8
+          - os: ubuntu-24.04
+            target: linux-x64
+            sha256: dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.x'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - run: pnpm install --frozen-lockfile
+      - name: Build and test the bundled runtime and all three entry points
+        env:
+          TARGET: ${{ matrix.target }}
+          NODE_SHA256: ${{ matrix.sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          runtime=v24.24.0
+          archive="node-$runtime-$TARGET.tar.gz"
+          curl -fsSL --retry 3 "https://nodejs.org/dist/$runtime/$archive" -o "$RUNNER_TEMP/$archive"
+          mkdir host-out
+          args=(--node-archive "$RUNNER_TEMP/$archive" --node-sha256 "$NODE_SHA256" --output-dir host-out)
+          pnpm host:package "${args[@]}"
+          pnpm host:verify "${args[@]}"
+          version=$(node -p "require('./package.json').version")
+          cd host-out
+          file="gemux-host-$version-$TARGET.tar.gz"
+          shasum -a 256 "$file" > "$file.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push'
+        with:
+          name: staged-${{ github.sha }}-${{ matrix.target }}
+          path: host-out/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  artifacts:
+    name: Collect the six tested archives for this commit
+    if: github.event_name == 'push'
+    needs: [runtime, host]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: staged-${{ github.sha }}-*
+          merge-multiple: true
+          path: release
+      - name: Verify each runner's checksums before combining them
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          cd release
+          sha256sum "gemux-$version.tgz" "gemux-$version-portable.tar.gz" | cmp - SHA256SUMS
+          for file in "gemux-host-$version-"{darwin,linux}-{arm64,x64}.tar.gz; do
+            sha256sum "$file" | cmp - "$file.sha256"
+            cat "$file.sha256" >> SHA256SUMS
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gemux-${{ github.sha }}
           path: |
             release/gemux-*.tgz
             release/gemux-*-portable.tar.gz
+            release/gemux-host-*.tar.gz
             release/SHA256SUMS
           if-no-files-found: error
           compression-level: 0

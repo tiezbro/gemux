@@ -1,21 +1,31 @@
+import type { Config } from '../config/schema.js'
+import { answerListenerCheck } from '../hosts/listener-proof.js'
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
-import { createServer as httpServer, type IncomingMessage, type Server } from 'node:http'
+import { createServer as httpServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { createServer as httpsServer } from 'node:https'
 import type { Socket } from 'node:net'
 import { join } from 'node:path'
 import { getRequestListener } from '@hono/node-server'
 import { Hono } from 'hono'
 import { privateFile } from './credentials.js'
-import { assets, checkLocalConsole, lanGuard, type LanSettings } from './guard.js'
+import { assets, checkLocalConsole, lanGuard, privateHostRoute, serveGuard, type LanSettings } from './guard.js'
 import { openSessions, sessions, type Mode, type WebEnv } from './sessions.js'
 import type { localConnector } from './connector.js'
+
+export interface PrivateGateway {
+  origin: string
+  port: number
+  running?: () => Config
+  host?: (req: IncomingMessage, res: ServerResponse, identity: string) => Promise<void>
+}
 
 interface Settings {
   stateDir: string
   api: Hono
   status: () => object | Promise<object>
   lan?: LanSettings
+  privateGateway?: PrivateGateway
   connector?: ReturnType<typeof localConnector>
 }
 
@@ -110,5 +120,31 @@ export async function openConsole(options: Settings) {
       throw error
     }
   }
-  return { app, close }
+  let privatePort: number | undefined
+  const gateway = options.privateGateway
+  if (gateway) {
+    try {
+      const guard = serveGuard(gateway)
+      const server = application(options, auth, 'serve', guard)
+      const listener = getRequestListener(server.fetch, { overrideGlobalObjects: false })
+      const proxy = httpServer((req, res) => {
+        if (req.method === 'HEAD' && gateway.running && answerListenerCheck(req, res, 'private', gateway.running(), stateDir)) return
+        const denied = guard(req)
+        if (denied) res.writeHead(denied, { 'Content-Length': 0 }).end()
+        else if (privateHostRoute(req)) {
+          res.setHeader('Cache-Control', 'no-store')
+          if (!gateway.host) return res.writeHead(404, { 'Content-Length': 0 }).end()
+          gateway.host(req, res, req.headersDistinct['tailscale-user-login']![0]).catch(() => res.destroy())
+        } else void listener(req, res)
+      })
+      stops.push(await listen(proxy, '127.0.0.1', gateway.port))
+      const address = proxy.address()
+      if (!address || typeof address === 'string') throw new Error('Invalid private gateway address')
+      privatePort = address.port
+    } catch (error) {
+      await close()
+      throw error
+    }
+  }
+  return { app, close, privatePort }
 }

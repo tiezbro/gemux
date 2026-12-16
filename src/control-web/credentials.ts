@@ -1,4 +1,4 @@
-import { randomBytes, scrypt } from 'node:crypto'
+import { createHmac, randomBytes, scrypt } from 'node:crypto'
 import { constants } from 'node:fs'
 import { open, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -34,6 +34,24 @@ function derive(password: string, salt: string) {
 const initial = /^[a-zA-Z0-9_-]{43}$/
 const hashed = /^scrypt-v1:([a-zA-Z0-9_-]{43}):([a-zA-Z0-9_-]{43})$/
 
+function approvalProof(secret: string, setupId: string) {
+  return createHmac('sha256', secret).update('gemux-console-setup-v1\n' + setupId).digest('hex')
+}
+
+/** Approve one browser from the service account without exposing its bootstrap secret. */
+export async function approveSetup(dir: string, setupId: string, port = 8788) {
+  if (!/^[a-f0-9]{24}$/.test(setupId)) throw problem('INVALID_SETUP_ID')
+  const secret = (await privateFile(join(dir,'console-login'))).toString().trim()
+  if (!initial.test(secret)) throw problem('ALREADY_INITIALIZED')
+  const origin = 'http://127.0.0.1:' + port
+  const response = await fetch(origin + '/console-api/login', {
+    method:'POST', redirect:'error', signal:AbortSignal.timeout(5000),
+    headers:{ origin, 'content-type':'application/json' },
+    body:JSON.stringify({action:'approve-setup', setupId, proof:approvalProof(secret,setupId)}),
+  })
+  if (!response.ok || (await response.json()).approved !== true) throw problem('SETUP_NOT_APPROVED')
+}
+
 export async function consoleAccount(dir: string) {
   const file = join(dir, 'console-login')
   try {
@@ -50,6 +68,10 @@ export async function consoleAccount(dir: string) {
     get revision() { return revision },
     ownsSetup(code: unknown) {
       return initial.test(record) && typeof code === 'string' && matches(code, record)
+    },
+    acceptsProof(id: string, proof: unknown) {
+      return initial.test(record) && /^[a-f0-9]{24}$/.test(id) &&
+        typeof proof === 'string' && matches(proof, approvalProof(record,id))
     },
     async verify(password: unknown) {
       const parsed = hashed.exec(record)

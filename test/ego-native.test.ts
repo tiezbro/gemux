@@ -22,7 +22,7 @@ function fixture(chatId?:string) {
     sends:0, closed:false, suffix:'', taskAvailable:true, dialog:false, menu:'', disabled:false, focused:true,
     models:['日常帮助\n4 Hydrogen','更深入的分析\n4 Neon','代码和复杂工作\n4 Carbon'], staleResponse:false,
     pending:[] as string[], attached:[] as string[], extraFile:'', inputs:1, repeatTicket:false, screenReaderLabel:false,
-    redirect:'', captcha:false, login:false,
+    redirect:'', captcha:false, login:false, permissionRows:[] as string[],
   }
   const url = () => dom.redirect || origin + '/app' + (dom.chatId ? '/' + dom.chatId : '')
   function node(innerText:string, attrs:Record<string,string>={}, click=()=>{}, find: (s:string)=>any[] = ()=>[]) {
@@ -59,6 +59,17 @@ function fixture(chatId?:string) {
     }
     if (s.includes('aria-pressed')) return dom.mode ? [node(dom.mode,{'aria-pressed':'true'})] : []
     if (s.includes('bard-mode-menu-button')) return [node(dom.model,{},()=>{dom.menu='model'})]
+    if (s==='user-query,model-response') {
+      return find('user-query').flatMap((user,index)=>{
+        const choice=dom.permissionRows[index]
+        const response=node('',{},undefined,sel=>choice && sel.includes('remy-confirmation-card-v2') ?
+          [{...node(choice,{'aria-disabled':'true'}),disabled:true}] : [])
+        return [{...user,tagName:'USER-QUERY'},{...response,tagName:'MODEL-RESPONSE'}]
+      })
+    }
+    if (s==='button' && dom.permissionRows.length && !dom.approval) {
+      return dom.permissionRows.map(choice=>({...node(choice,{'aria-disabled':'true'}),disabled:true}))
+    }
     if (s==='user-query') return dom.users.map(value=>node((dom.screenReaderLabel?'你说 '+value:'')+value,{},undefined,
       sel=>sel.includes('query-text-line')?[node(value)]:sel.includes('screen-reader')?[node('你说 '+value)]
       :dom.attached.map(name=>node('',{'aria-label':name}))))
@@ -561,6 +572,65 @@ async function discardedConversation() {
   })
   return {dom,page,task,req,tab,other,discarded}
 }
+
+it('resumes after Gemini recorded completed tool approvals as extra user-query rows',async()=>{
+  const {dom,task,open}=fixture()
+  const args=await open()
+  await drive(task,{...args,op:'prepare'})
+  const sent=await drive(task,{...args,op:'send'})
+  dom.permissionRows=['Always allow','始终允许','允许一次']
+  dom.users.push(...dom.permissionRows)
+  const req={...args,...sent,boundMode:'task'}
+  await expect(drive(task,{...req,op:'inspect'})).resolves.toMatchObject({approval:false,settled:true})
+  dom.approval=true
+  await expect(drive(task,{...req,op:'open'})).rejects.toThrow('PAGE_APPROVAL')
+  dom.approval=false
+  await expect(drive(task,{...req,op:'open'})).resolves.toMatchObject({queries:1})
+  expect(dom.sends).toBe(1)
+})
+
+it.each(['Always allow','普通消息'])('never skips an actual user follow-up %s without a matching native confirmation card',async followup=>{
+  const {dom,task,open}=fixture()
+  const args=await open()
+  await drive(task,{...args,op:'prepare'})
+  const sent=await drive(task,{...args,op:'send'})
+  dom.permissionRows=['始终允许']
+  dom.users.push('始终允许',followup)
+  await expect(drive(task,{...args,...sent,boundMode:'task',op:'open'})).rejects.toThrow('PAGE_MISMATCH')
+  expect(dom.sends).toBe(1)
+})
+
+it('resumes a confirmed Task chat whose sleeping Page.url times out, without replaying the wake',async()=>{
+  const {task,dom,discarded,req,tab,other} = await discardedConversation()
+  const timeout=Object.assign(new Error('page.url'),{code:'EGO_PAGE_EVALUATION_TIMED_OUT'})
+  discarded.url=()=>{throw timeout}
+  const opened=await drive(task,{...req,op:'open',archived:false,preferences,boundMode:'task',page:tab.label})
+  expect(opened).toMatchObject({label:other.label,mode:'task',queries:1})
+  expect(discarded.goto).toHaveBeenCalledOnce()
+  expect(dom.closed).toBe(false)
+  expect(dom.sends).toBe(1)
+})
+
+it.each(['unconfirmed','foreign','no stable target','user control','wrong latest query','draft','account switch'])(
+  'prevents a new send on a discarded Task chat with %s',async kind=>{
+    const {task,dom,discarded,req,tab,other} = await discardedConversation()
+    discarded.url=()=>{throw Object.assign(new Error('sleeping'),{code:'EGO_PAGE_EVALUATION_TIMED_OUT'})}
+    const open={...req,op:'open',archived:false,preferences,boundMode:'task',page:tab.label}
+    if (kind==='unconfirmed') delete open.queryHash
+    if (kind==='foreign') tab.openedBy='unknown'
+    if (kind==='no stable target') tab.targetId=''
+    if (kind==='user control') task.ownership='user'
+    discarded.goto.mockImplementation(async()=>{
+      task.tabs=async()=>[other]
+      if (kind==='wrong latest query') dom.users[0]+=' changed'
+      if (kind==='draft') dom.draft='keep'
+      if (kind==='account switch') dom.account='other@example.test'
+    })
+    await expect(drive(task,open)).rejects.toThrow()
+    if (['unconfirmed','foreign','no stable target','user control'].includes(kind)) expect(discarded.goto).not.toHaveBeenCalled()
+    expect(dom.sends).toBe(1)
+    expect(dom.closed).toBe(false)
+  })
 
 it('reacquires an archived discarded chat after goto invalidates its old Ego handle',async()=>{
   const {task,dom,discarded,req,tab} = await discardedConversation()

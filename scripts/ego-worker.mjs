@@ -79,8 +79,9 @@ async function observe({ action, editor, accountLink, modelButton, appMention, e
   if (account !== expected.account || (fresh ? !chatId : chatId !== expected.chatId)) return error('PAGE_MISMATCH')
   const box = one(editor)
   const buttons = all('button')
+  const permission = /^(始终允许|一律允许|仅允许一次|允许一次|Always allow|Allow once)$/i
   const approval = all('[role="dialog"],[role="alertdialog"]').length > 0 || buttons.some(button =>
-    /^(始终允许|一律允许|仅允许一次|允许一次|Always allow|Allow once)$/i.test(button.innerText.trim()))
+    !button.disabled && button.getAttribute('aria-disabled')!=='true' && permission.test(button.innerText.trim()))
   const busy = all('button[aria-label^="停止"],button[aria-label^="Stop"]').length > 0
   const app = appMention.slice(1).toLowerCase()
   const isApp = s => s.replace(/^@/,'').toLowerCase() === app
@@ -100,12 +101,25 @@ async function observe({ action, editor, accountLink, modelButton, appMention, e
   const task = selected.length ? /^(任务|Task)$/.test(selected[0]) : chatId && expected.boundMode==='task'
   const mode = task ? 'task' : undefined
   const model = one(modelButton)?.innerText.trim()
-  const users = [...document.querySelectorAll('user-query')]
-  const queries = users.length
-  const last = users.at(-1)
   // Gemini repeats the prompt in an accessibility heading. Only the actual
   // query lines constitute the submitted message, including on earlier turns.
   const body = user => [...user.querySelectorAll('.query-text-line')].map(n=>n.innerText).join('\n')
+  // Gemini records an approval click as another user-query after its native
+  // card. Count the wake once. A typed reply alone is never proof of approval.
+  const rows = [...document.querySelectorAll('user-query,model-response')]
+  const history = rows.filter(row=>row.tagName==='USER-QUERY')
+  const users = history.filter((user,index)=>{
+    if (!index) return true
+    const label=normalize(body(user))
+    if (!permission.test(label)) return true
+    const previous=rows[rows.indexOf(user)-1]
+    if (previous?.tagName!=='MODEL-RESPONSE') return true
+    const choices=previous.querySelectorAll('remy-confirmation-card-v2 button')
+    return ![...choices].some(b=>b.disabled && b.getAttribute('aria-disabled')==='true' &&
+      normalize(b.innerText)===label)
+  })
+  const queries = users.length
+  const last = users.at(-1)
   const query = last ? withoutChip(normalize(body(last))) : ''
   const ticket = query.match(/turn_[0-9a-f]{32}/)?.[0]
   const unique = !!ticket && users.reduce((n,u)=>n + body(u).split(ticket).length - 1,0) === 1
@@ -130,7 +144,7 @@ async function observe({ action, editor, accountLink, modelButton, appMention, e
     if (action === 'close' || action === 'inspect') {
       const response = [...document.querySelectorAll('model-response')].at(-1)
       const settled = !!box && !busy && !approval && !!response &&
-        (last.compareDocumentPosition(response) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+        (history.at(-1).compareDocumentPosition(response) & Node.DOCUMENT_POSITION_FOLLOWING) &&
         all('button[aria-label]',response).some(button =>
         /^(答得好|答得不好|Good response|Bad response)$/i.test(button.getAttribute('aria-label')))
       if (action === 'close' && !settled) return error('PAGE_NOT_READY')
@@ -318,11 +332,22 @@ async function open(task,req) {
   if (matches.length>1 || (prior && prior!==matches[0]) ||
       (matches.length && (!matches[0].label || matches[0].label===req.anchor))) fail('PAGE_MISMATCH')
   if (!matches.length && tabs.length>=8) fail('PAGE_CAPACITY','open')
-  const p = matches.length ? current(task,tabs,matches[0].label) : await task.newPage()
+  let p = matches.length ? current(task,tabs,matches[0].label) : await task.newPage()
   if (p.label===req.anchor) fail('PAGE_MISMATCH','ownership')
   if (!matches.length) await exclusive(task,p,req.chatId)
   if (!matches.length) await p.goto(origin+'/app'+(req.chatId?'/'+req.chatId:''))
-  checkRedirect(await p.url(),p.label)
+  try { checkRedirect(await p.url(),p.label) }
+  catch (e) {
+    // Only a fresh delegation can reopen a discarded conversation. Never
+    // retry the editor, a send, or any tool operation after an uncertain result.
+    const tab=matches[0]
+    if (!tab?.targetId || !tab.title?.startsWith('💤') || req.boundMode!=='task' ||
+        !/^p[1-9]\d*$/.test(req.page) || !/^[a-f0-9]{64}$/.test(req.queryHash) ||
+        !/^[a-f0-9]{64}$/.test(req.account) || !Number.isSafeInteger(req.receipt) || req.receipt<1 ||
+        !/^https:\/\/gemini\.google\.com\/(?:u\/\d+\/)?app\/[a-zA-Z0-9_-]+\/?$/.test(tab.url) ||
+        !/^EGO_PAGE_(?:EVALUATION_TIMED_OUT|UNRESPONSIVE|DISCARDED)$/.test(e?.code)) throw e
+    p=await reviveConfirmedPage(task,tab,req)
+  }
   try {
     await p.waitForSelector(editor,{state:'visible',timeout:25_000})
     await p.waitForSelector(accountLink,{state:'attached',timeout:12_000})
@@ -340,8 +365,8 @@ async function open(task,req) {
 }
 
 // A discarded Ego renderer can still answer the selector query from its
-// stale snapshot. Only an explicitly archived receipt permits waking it.
-async function wakeArchived(task,tab,req) {
+// stale snapshot. Verify the signed receipt again before reuse or archival.
+async function reviveConfirmedPage(task,tab,req) {
   const select = async () => {
     const tabs=await checkedTabs(task)
     const matches=tabs.filter(t=>conversation(t.url)===req.chatId)
@@ -367,6 +392,7 @@ async function wakeArchived(task,tab,req) {
   await check(page,req,'close')
   const final=await select()
   if (final.tab.label!==after.label || final.tab.targetId!==after.targetId) fail('PAGE_MISMATCH','ownership')
+  if (req.op==='open') return page
   await page.close()
   return {closed:true}
 }
@@ -438,7 +464,7 @@ async function confirmed(task,tabs,req) {
     if (req.op==='close' && req.archived===true && restored && tab.targetId &&
         /^p[1-9]\d*$/.test(req.page) && /^[0-9a-f]{64}$/.test(req.account) &&
         tab.title?.startsWith('💤') && /^https:\/\/gemini\.google\.com\/(?:u\/\d+\/)?app\/[a-zA-Z0-9_-]+\/?$/.test(tab.url) &&
-        /^EGO_PAGE_(?:EVALUATION_TIMED_OUT|UNRESPONSIVE|DISCARDED)$/.test(e?.code)) return wakeArchived(task,tab,req)
+        /^EGO_PAGE_(?:EVALUATION_TIMED_OUT|UNRESPONSIVE|DISCARDED)$/.test(e?.code)) return reviveConfirmedPage(task,tab,req)
     throw e
   }
   if (restored || req.op==='close') {
@@ -453,10 +479,12 @@ async function confirmed(task,tabs,req) {
 
 // Only bootstrap a named, dedicated space between host generations. A
 // transport failure, a missing page or a changed owner is not permission
-// to recreate anything. The account pin predates this process.
+// to recreate anything. Only an explicit first-run setup may establish a pin.
 async function home(req,list,bind) {
   const {name,account}=req
-  if (!/^[^\x00-\x1f]{1,100}$/.test(name) || !name.trim() || !/^[a-f0-9]{64}$/.test(account)) fail('PAGE_MISMATCH')
+  const setup=req.op==='setup'
+  if (!/^[^\x00-\x1f]{1,100}$/.test(name) || !name.trim() ||
+      ((!setup || account!==undefined) && !/^[a-f0-9]{64}$/.test(account))) fail('PAGE_MISMATCH')
   async function find() {
     const spaces=await list()
     if (!Array.isArray(spaces)) fail('EGO_UNAVAILABLE')
@@ -471,13 +499,38 @@ async function home(req,list,bind) {
         (entry && entry.id!==task.spaceId) || (await find())?.id!==task.spaceId) fail('EGO_SPACE_NOT_OWNED')
   }
   await checkOwner()
+  try { return await inspectHome(task,req,checkOwner) }
+  catch (e) {
+    if (setup && ['PAGE_LOGIN','PAGE_CAPTCHA','PAGE_UNUSUAL_TRAFFIC'].includes(e.code) &&
+        typeof task.handOff==='function') {
+      await checkOwner()
+      await task.handOff()
+    }
+    throw e
+  }
+}
+
+async function inspectHome(task,req,checkOwner) {
+  const {account}=req
+  const isHome=t=>{
+    if (!URL.canParse(t.url)) return false
+    const url=new URL(t.url)
+    return url.origin===origin && /^\/(?:u\/\d+\/)?app\/?$/.test(url.pathname)
+  }
   const tabs=await checkedTabs(task)
   const trusted=t=>t.openedBy==='agent' && /^p[1-9]\d*$/.test(t.label)
-  const homes=tabs.filter(t=>t.url===origin+'/app')
+  const homes=tabs.filter(isHome)
   let page
-  if (!homes.length && tabs.length===1 && trusted(tabs[0]) && /^(?:about:blank|chrome:\/\/newtab\/?)$/.test(tabs[0].url)) {
+  if (!homes.length && tabs.length===1 && trusted(tabs[0]) && tabs[0].url==='about:blank') {
     page=current(task,tabs,tabs[0].label)
     if (await page.url()!==tabs[0].url) fail('PAGE_MISMATCH')
+    await page.goto(origin+'/app')
+  } else if (!homes.length && tabs.length===1 && trusted(tabs[0]) && /^chrome:\/\/newtab\/?$/.test(tabs[0].url)) {
+    // Chrome's protected start tab rejects even page.url() in Ego Lite.
+    // Leave it untouched and verify ownership of the new page before navigation.
+    await checkOwner()
+    page=await task.newPage()
+    await exclusive(task,page)
     await page.goto(origin+'/app')
   } else if (homes.length===1 && trusted(homes[0])) {
     page=current(task,tabs,homes[0].label)
@@ -486,9 +539,9 @@ async function home(req,list,bind) {
       // browser-owned, idle /app tab may be woken from metadata alone.
       const before=homes[0]
       await checkOwner()
-      const again=(await checkedTabs(task)).filter(t=>t.url===origin+'/app')
+      const again=(await checkedTabs(task)).filter(isHome)
       if (!before.targetId || again.length!==1 || !trusted(again[0]) || again[0].label!==before.label ||
-          again[0].targetId!==before.targetId || !again[0].title?.startsWith('💤')) fail('PAGE_MISMATCH')
+          again[0].targetId!==before.targetId || again[0].url!==before.url || !again[0].title?.startsWith('💤')) fail('PAGE_MISMATCH')
       try { await page.goto(homes[0].url,{timeout:18000}) }
       catch (e) { if (!staleHandle(e)) throw e }
     }
@@ -498,16 +551,18 @@ async function home(req,list,bind) {
   } else fail('PAGE_MISMATCH')
   await checkOwner()
   const fresh=await checkedTabs(task)
-  const anchors=fresh.filter(t=>t.url===origin+'/app')
+  const anchors=fresh.filter(isHome)
   if (anchors.length!==1 || !trusted(anchors[0])) fail('PAGE_MISMATCH')
   page=current(task,fresh,anchors[0].label)
   try {
     await page.waitForSelector(editor,{state:'visible',timeout:16000})
     await page.waitForSelector(accountLink,{state:'attached',timeout:8000})
   } catch (e) { await check(page,req,'account'); throw e }
-  await check(page,{account,appMention:'@gemux'},'home')
+  const pin=account??(await check(page,req,'account')).account
+  await check(page,{account:pin,appMention:'@gemux'},'home')
   await checkOwner()
   await exclusive(task,page)
+  if (req.op==='setup') return {space:task.spaceId,anchor:page.label,account:pin}
   const inventory=fresh.filter(t=>trusted(t) && conversation(t.url))
     .map(t=>({chatId:conversation(t.url),page:t.label}))
   return {space:task.spaceId,anchor:page.label,inventory}
@@ -515,7 +570,7 @@ async function home(req,list,bind) {
 
 // Every operation after bootstrap stays on its original numeric space.
 export async function driveInSpace(space,req,list,bind) {
-  if (space===0 && req.op==='home') return home(req,list,bind)
+  if (space===0 && (req.op==='home'||req.op==='setup')) return home(req,list,bind)
   const owned = async () => {
     const spaces = await list()
     if (!Array.isArray(spaces)) fail('EGO_UNAVAILABLE','ownership')

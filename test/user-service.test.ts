@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { expect, onTestFinished, test } from 'vitest'
 import { parseConfig } from '../src/config/schema.js'
-import { previewHostChange } from '../src/hosts/onboard.js'
+import { applyHostChange, discoverHosts, previewHostChange } from '../src/hosts/onboard.js'
 
 const adapters = ['examples/omp/gemux.js', 'examples/hermes/__init__.py',
   'examples/hermes/north.mjs', 'examples/hermes/plugin.yaml']
@@ -150,6 +150,34 @@ for (const platform of ['linux', 'darwin'] as const) {
     expect(existsSync(root)).toBe(false)
   })
 }
+
+test.each(['omp', 'hermes'] as const)('offers migration of the exact pre-service %s registration', async host => {
+  const f = fixture(process.platform === 'darwin' ? 'darwin' : 'linux')
+  const config = parseConfig({
+    server: { mcp_secret: '0'.repeat(64), admin_token: '1'.repeat(32) },
+    upstream_agents: [{ id: host, type: 'native', adapter: host === 'omp' ? 'pi' : 'stdio',
+      policy_source: 'host', token: '2'.repeat(32), workspaces: [] }],
+    workspaces: {},
+  })
+  const options = { home: f.home, config, configPath: f.config, envFile: f.env, cliPath: join(f.source, 'dist/cli.js') }
+  const request = { host, agent: host, action: 'install' } as const
+  const preview = await previewHostChange(options, request)
+  const legacy = await applyHostChange(options, { ...request, revision: preview.revision })
+  const original = readFileSync(legacy.path, 'utf8')
+  expect(original).toContain(f.source)
+  const service = f.run('install')
+  const managed = { ...options, cliPath: service.managed_cli }
+  expect((await discoverHosts(managed, [])).find(row => row.host === host)).toMatchObject({
+    status: 'managed', needsMigration: true, agent: host,
+  })
+  const migration = await previewHostChange(managed, request)
+  expect(migration.changed).toBe(true)
+  expect(readFileSync(legacy.path, 'utf8')).toBe(original)
+  const done = await applyHostChange(managed, { ...request, revision: migration.revision })
+  expect(done.needsMigration).toBe(false)
+  expect(readFileSync(legacy.path, 'utf8')).toContain('/current/examples/' + host)
+  expect((await previewHostChange(options, request)).changed).toBe(false)
+})
 
 test('an unsafe or missing adapter cannot replace the active service', () => {
   const f = fixture('linux')

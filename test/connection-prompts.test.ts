@@ -1,0 +1,118 @@
+import { expect, it } from 'vitest'
+
+const { buildPrompt } = await import('../src/control-ui/prompts.js' as string)
+
+it('keeps the three install prompts on their intended devices and hands off only when needed', () => {
+  const auto = buildPrompt('auto')
+  expect(auto).toContain('两端')
+  expect(auto).toContain('另一端')
+  expect(auto).toContain('首登')
+  expect(auto).toContain('隔离')
+  const local = buildPrompt('local')
+  expect(local).toContain('本机')
+  expect(local).not.toContain('Serve')
+  const dev = buildPrompt('dev')
+  expect(dev).toContain('Serve')
+  expect(dev).toContain('Funnel')
+  expect(dev).not.toContain('ego-browser')
+  const client = buildPrompt('client')
+  expect(client).toContain('ego-browser')
+  expect(client).toContain('gemux Host')
+  expect(client).not.toContain('Funnel')
+})
+
+it('exempts only Gemini from existing tab discard plugins when installing the browser Host', () => {
+  for (const key of ['auto', 'local', 'client']) {
+    const prompt = buildPrompt(key)
+    expect(prompt.match(/gemini\.google\.com/g)).toHaveLength(1)
+    expect(prompt).toMatch(/Ego Lite 配置档.*休眠插件.*未安装则跳过/)
+    expect(prompt).toContain('仅将 gemini.google.com 自动加入永久不休眠名单')
+    expect(prompt).toContain('不重复添加')
+    expect(prompt).toContain('保留其他规则和全局节能设置')
+    expect(prompt).toContain('保存后重新打开设置核实')
+  }
+  for (const key of ['dev', 'host', 'browser', 'verify']) {
+    expect(buildPrompt(key)).not.toContain('不休眠名单')
+  }
+})
+
+it('restores network access before host repair and never treats a lost connection as a missing installation', () => {
+  const host = { paired: true, online: false }
+  const login = buildPrompt('repair', { mode: 'remote', network: { state: 'login' }, host })
+  expect(login).toContain('Tailscale')
+  expect(login).toContain('登录')
+  expect(login).not.toContain('重新配对')
+  const offline = buildPrompt('repair', { mode: 'remote', network: { state: 'online' }, host })
+  expect(offline).toContain('浏览器电脑')
+  expect(offline).toContain('保留原配对')
+  expect(offline).not.toContain('未安装')
+  const unknown = buildPrompt('repair')
+  expect(unknown).toContain('待核实')
+  expect(unknown).not.toContain('已连接')
+})
+
+it('distinguishes component setup, prior evidence and missing verification without carrying raw data into prompts', () => {
+  const raw = 'DO_NOT_COPY'
+  const facts = {
+    mode: 'remote', error: raw, agent: raw, appMention: raw, primaryLinked: true, managed: true,
+    network: { state: raw, dnsName: raw }, host: { paired: true, name: raw, version: raw },
+  }
+  expect(buildPrompt('agent', facts)).toContain('重载')
+  expect(buildPrompt('mcp', facts)).toContain('Agent MCP')
+  expect(buildPrompt('gemini', facts)).toContain('历史')
+  expect(buildPrompt('browser', facts)).toContain('专用空间')
+  for (const key of ['auto', 'local', 'dev', 'client', 'agent', 'mcp', 'network', 'gemini', 'host',
+    'browser', 'verify', 'repair', '__proto__', raw]) {
+    expect(buildPrompt(key, facts)).not.toContain(raw)
+  }
+})
+
+it('limits the test handoff to genuine read-only work in a disposable checkout and separates delivery from rendering', () => {
+  const prompt = buildPrompt('verify')
+  for (const term of ['原会话', '临时 Git 工作树', '只读', 'claim_turn', 'batch_read', 'submit_turn', '收件', '终端显示']) {
+    expect(prompt).toContain(term)
+  }
+  expect(prompt).not.toContain('安装')
+})
+
+it('does not ask for private networking or cross-device pairing to restore a local host with a working HTTPS endpoint', () => {
+  const local = buildPrompt('repair', { mode: 'local', network: { state: 'stopped' }, tunnel: true,
+    host: { online: false, paired: false } })
+  expect(local).toContain('本机')
+  expect(local).toContain('gemux Host')
+  expect(local).not.toMatch(/Tailscale|配对/)
+})
+
+it('orders agent setup before startup and requires authorization for changes to a running network', () => {
+  for (const key of ['auto', 'dev', 'local']) {
+    const text = buildPrompt(key)
+    const stages = ['gemux --network-plan', 'gemux --setup DIR --project ROOT --agent omp', '--apply REVISION', '启动 gemux', '--network-apply']
+    const offsets = stages.map(stage => text.indexOf(stage))
+    expect(offsets.every(i => i >= 0)).toBe(true)
+    expect(offsets).toEqual([...offsets].sort((a, b) => a - b))
+    expect(text).toContain('--public-origin')
+    expect(text).toContain('明确授权')
+    expect(text).toContain('--state-dir')
+    if (key === 'local') expect(text).not.toMatch(/--remote|--private-origin/)
+    else expect(text).toContain('--private-origin')
+  }
+})
+
+it('uses the local bridge key only on the development machine and resumes a remote Host after login', () => {
+  const local = buildPrompt('local')
+  expect(local).toContain('state/bridge-key')
+  expect(local).not.toContain('--remote auto')
+  const remote = buildPrompt('client')
+  expect(remote).toContain('bin/gemux-host --setup --space-name NAME --key FILE --remote auto --install-service')
+  expect(remote).toContain('node scripts/ego-host.mjs')
+  expect(remote).toContain('复跑')
+  expect(remote).toContain('交还给 Agent')
+  expect(remote).not.toContain('--resume-login')
+  expect(remote).toContain('"$HOME/.local/bin/gemux-host-connector"')
+  expect(remote).not.toContain('bin/gemux-host-connector --key FILE')
+  expect(remote).toContain('请求号')
+  expect(local).not.toContain('gemux-host-connector')
+  expect(remote).toContain('本人明确')
+  expect(remote).not.toMatch(/bridge-key|--network-apply|--private-origin|--agent omp/)
+  expect(buildPrompt('dev')).not.toContain('--install-service')
+})

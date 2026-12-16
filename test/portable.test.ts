@@ -9,9 +9,15 @@ const { runtimeFiles, pack, inspect } = await import(new URL('../scripts/portabl
 test('both published guides include the V3 console screenshots and resolve local links in the package', async () => {
   const { publicFiles } = await import(new URL('../scripts/package-files.mjs', import.meta.url).href)
   const files = new Set(['package.json', ...publicFiles])
+  const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
   for (const guide of ['README.md', 'README.zh-CN.md']) {
     const text = readFileSync(guide, 'utf8')
-    for (const view of ['overview', 'connections', 'timeline', 'handoff', 'model', 'checks', 'preferences']) {
+    expect(text).toContain('npm install --global @tiezbro/gemux@' + version)
+    expect(text).toContain('releases/tag/v' + version)
+    expect(text).toContain('gemini.google.com')
+    expect(text).toContain('Auto Tab Discard')
+    for (const view of ['overview', 'connections', 'timeline', 'handoff', 'model', 'checks', 'preferences',
+      'wizard', 'network', 'pair', 'connector', 'approve', 'report']) {
       expect(text).toContain('./assets/readme/' + view + '.png')
     }
     for (const [, path] of text.matchAll(/(?:\]\(|(?:src|href)=")\.\/([^\s#")]+)/g)) {
