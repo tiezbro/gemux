@@ -6,7 +6,7 @@ export type ClipboardWriter = (text: string) => Promise<void>
 
 /** The endpoint is written to a local helper's stdin only, never argv or an
  * HTTP response. Do not pass on the daemon's tokens, config or proxy variables. */
-async function systemClipboard(value: string) {
+export async function systemClipboard(value: string) {
   const { WAYLAND_DISPLAY, XDG_RUNTIME_DIR, DISPLAY, XAUTHORITY, HOME } = process.env
   let command: string
   let args: string[] = []

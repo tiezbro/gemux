@@ -9,6 +9,12 @@ export function startConsole(options: ConsoleOptions & { stateDir: string; write
   return openConsole({
     stateDir: options.stateDir,
     lan: options.config.current.console,
+    privateGateway: options.config.current.bridge?.private_origin ? {
+      origin: options.config.current.bridge.private_origin,
+      port: 8792,
+      running: () => options.config.current,
+      host: options.bridge?.remote.bind(options.bridge),
+    } : undefined,
     status: () => publicStatus(options),
     connector: localConnector(options.config, options.writeClipboard),
     api: createConsoleApi(options),

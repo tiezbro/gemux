@@ -1,6 +1,8 @@
-# Operating gemux v0.2.0
+# Operating gemux
 
-Use Git and Node.js 22.5+. The CLI enables SQLite when needed. For the browser host and Hermes, use a runtime that can import `node:sqlite` without a flag, such as Node.js 24. Start with a dedicated directory outside any working tree. Verify the release checksums before unpacking. From the unpacked portable directory, run the commands below. The npm package provides the same CLI as `gemux`.
+Use the [v0.3.0 downloads](https://github.com/tiezbro/gemux/releases/tag/v0.3.0) with this guide. Check `node dist/cli.js --help` and the Host's `--help` for the commands below. If you only have access to one machine, give the [browser prompt](../README.md#browser-prompt) to an agent on the other computer.
+
+Use Git and Node.js 22.5+ on the development machine. The CLI enables SQLite when needed. For the Host scripts and Hermes, use a runtime that can import `node:sqlite` without a flag, such as Node.js 24. A standalone Host archive includes its own runtime. Start with a dedicated directory outside any working tree. Verify the release checksums before unpacking. From the unpacked portable directory, run the commands below. The npm package provides the same CLI as `gemux`.
 
 ## First run
 
@@ -12,7 +14,9 @@ node dist/cli.js --init "$HOME/.gemux-local" --project "$PROJECT" --public-origi
 
 Use the path of a project you trust and a stable HTTPS origin you control. The project must have a reviewed, self-contained Node verification script if you supply `--verify`. An ordinary check passes on a successful command exit. Test-count policies require a structured result for the current challenge. Omitting the script prepares the connection without enabling unchecked writes. Omitting the origin allows local setup first.
 
-Initialization creates private credentials, a YAML configuration and a state directory. It never installs extensions, edits your working tree, creates a tunnel or signs you into a provider. Retry with the same arguments to validate a previous setup. Configure additional projects, explicit verification presets and trusted roots in the YAML. Protect this directory with owner-only permissions. The state directory and the project must be disjoint.
+`--init` creates private credentials, a YAML configuration and a state directory. It never installs extensions, edits your working tree, creates a tunnel or signs you into a provider. Retry with the same arguments to validate a previous setup. Configure additional projects, explicit verification presets and trusted roots in the YAML. Protect this directory with owner-only permissions. The state directory and the project must be disjoint.
+
+For guided OMP or Hermes installation, use the [preview and apply flow](#development-machine) in place of `--init`. Omit `--private-origin` when the browser is local.
 
 ```sh
 home="$HOME/.gemux-local"
@@ -23,23 +27,10 @@ Open `http://127.0.0.1:8788` on the service host. Sign in as `admin`. For LAN ma
 
 ### First sign-in and password changes
 
-The initial password `123456` requests setup for a single browser. It grants no access to configuration, tasks or connectors. Confirm the device ID shown in **your own browser** from the service account on the server. The command below uses the same state directory as the first-run example. Adjust it if you used a different `--state-dir`.
+The initial password `888888` requests setup for a single browser. You must set a new password before you can access configuration, tasks or connectors. Confirm the device ID shown in **your own browser** from the service account on the server. The command below uses the same state directory as the first-run example. Adjust it if you used a different `--state-dir`.
 
 ```sh
-node --input-type=module - 'PASTE_DEVICE_ID_HERE' <<'JS'
-import { readFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
-const setupId = process.argv[2]
-if (!/^[a-f0-9]{24}$/.test(setupId)) throw Error('Invalid device ID')
-const code = (await readFile(homedir() + '/.gemux-local/state/console-login', 'utf8')).trim()
-const origin = 'http://127.0.0.1:8788'
-const response = await fetch(origin + '/console-api/login', {
-  method: 'POST', redirect: 'error', headers: { origin, 'Content-Type': 'application/json' },
-  body: JSON.stringify({ action: 'approve-setup', setupId, code }),
-})
-if (!response.ok) throw Error('Setup was not approved')
-console.log('Set the password in the requesting browser.')
-JS
+gemux --approve-setup PASTE_DEVICE_ID_HERE --state-dir "$HOME/.gemux-local/state"
 ```
 
 Alternatively, before initialization, the owner can enter the original private `console-login` code as the initial password to go straight to password setup. Save a password of 8–128 characters. This replaces the one-time code with a salted scrypt verifier and signs in the requesting browser. The default password and the old code both stop working. Keep this file private and include it in protected backups.
@@ -50,9 +41,21 @@ After setup, use **Settings → Change password** (设置 → 修改密码) with
 
 Use Task mode. The default model is Neon. Pick Auto, Carbon or Hydrogen explicitly if needed. Dispatch stops if the selected model cannot be verified. Before upgrading, remove `thinking` and `allow_chat_fallback` from all web settings. Omit `mode` or set it to `task`. Remove selectors for the retired modes. Existing Chat records stay in history. Use a fresh binding for new work.
 
-Keep the public proxy limited to the exact connector hostname and the path pattern `^/mcp/[0-9a-f]{64}$` on the loopback data listener. Return 404 for everything else. Never forward the whole port range. The default generated configuration uses a paired browser host. On a desktop, use the authenticated loopback console's local clipboard action to prepare the private connector address. In a headless deployment, use your private secret-management channel to populate the connector address on the browser host. Do not share it in a chat.
+Keep the public proxy limited to the exact connector hostname and the path pattern `^/mcp/[0-9a-f]{64}$` on the loopback data listener. Return 404 for everything else. Never forward the whole port range. The default generated configuration uses a paired browser host. On a desktop, use the authenticated loopback console's local clipboard action to prepare the private connector address. For a headless deployment, pair the browser computer first and use the [one-time transfer](#remote-app-association) there. Do not share it in a chat.
 
-Sign in to the dedicated Ego Lite space yourself, associate the custom Gemini app and review provider permissions. Set `server.app_mention` to the exact displayed name, including the leading @. Use a fresh, empty Gemini page with no outstanding drafts as the host anchor. On the browser machine run the following from the package directory.
+Sign in to the dedicated Ego Lite space yourself, associate the custom Gemini app and review provider permissions. Set `server.app_mention` to the exact displayed name, including the leading @. Use a fresh, empty Gemini page with no outstanding drafts as the host anchor. Choose either [private remote pairing](#remote-development) or the loopback method below.
+
+### Loopback pairing
+
+For automatic setup, after the development service has created its bridge key, run the following under the desktop user. Use the actual absolute state path. Omit `--install-service` to prepare the Host without registering a background service.
+
+```sh
+node scripts/ego-host.mjs --setup --space-name gemux --key "$HOME/.gemux-local/state/bridge-key" --install-service
+```
+
+If prompted, complete sign-in yourself, hand the dedicated space back to the agent and repeat the same command. When returning from a remote Host use the new local key described [below](#browser-computer).
+
+For manual pairing from the package directory on the browser machine, use the space ID and anchor label.
 
 ```sh
 node scripts/ego-host.mjs --space "$SPACE_ID" --anchor "$ANCHOR" --key "$PAIRING_FILE" --pair
@@ -70,9 +73,85 @@ The host resolves the current space handle, checks ownership and verifies the pi
 
 The signed, private `.pages` index next to the pairing file helps reconcile existing tabs after a restart. The server owns the long-term chat binding. A cached tab does not confer authority to send a task or close a page. Archive requests come from the original host and wait for a confirmed, idle page. Restoration opens no page until the next dispatch.
 
+## Remote development
+
+Run gemux on the development machine with the agent and worktree. Run only Host and Ego Lite on the browser computer. Check Tailscale on both devices and install missing clients from [Tailscale](https://tailscale.com/download) with authorization. Sign in as the same user. Discovery requires reachable, online, untagged devices in the same tailnet. Shared devices are excluded.
+
+### Development machine
+
+Run `node dist/cli.js --network-plan`. This read-only check proposes origins and commands for Tailscale 1.52 or later. It never installs Tailscale or applies routes. Review `unknown` or `conflict` results before proceeding. Do not overwrite existing mappings.
+
+Set `PRIVATE_ORIGIN` to the plan's `privateOrigin` (HTTPS on the device's ts.net name, port 8443). Use an approved public HTTPS origin or the proposed `publicOrigin` for `HTTPS_ORIGIN`. Omit paths. Set `PROJECT` to a trusted worktree. For `--setup` select one installed client, `omp` or `hermes`. Use this route only if you authorize [host inheritance](#register-omp-or-hermes).
+
+```sh
+home="$HOME/.gemux-local"
+node dist/cli.js --setup "$home" --project "$PROJECT" --agent omp \
+  --private-origin "$PRIVATE_ORIGIN" --public-origin "$HTTPS_ORIGIN"
+```
+
+The preview does not write files. Review the proposed changes, back up existing settings and set `REVISION` to the returned `revision`. Reuse the same arguments. Resolve any conflict or missing client before applying. This step prepares private configuration and installs the client adapter. It does not install OMP or Hermes itself. Enable the Hermes plugin if applicable, reload the client and [start the service](#user-service) or run it in the foreground.
+
+```sh
+node dist/cli.js --setup "$home" --project "$PROJECT" --agent omp --apply "$REVISION" \
+  --private-origin "$PRIVATE_ORIGIN" --public-origin "$HTTPS_ORIGIN"
+node dist/cli.js --config "$home/gemux.yaml" --env-file "$home/credentials.env" --state-dir "$home/state"
+```
+
+For an existing installation back up the private files before editing `bridge.private_origin` in YAML and restarting. Repeating `--init` validates existing settings without adding missing registrations. Inspect a saved setup with `node dist/cli.js --network-plan --config "$home/gemux.yaml" --env-file "$home/credentials.env"`.
+
+After gemux starts, apply only explicitly authorized routes with the running service's exact files. The example enables just private access. Replace `private` with `public` for Funnel alone, or `both` for both routes.
+
+```sh
+node dist/cli.js --network-apply private --config "$home/gemux.yaml" --state-dir "$home/state" --env-file "$home/credentials.env"
+```
+
+- [Serve](https://tailscale.com/docs/features/tailscale-serve) on **8443** forwards privately to the gateway on `127.0.0.1:8792`. Never expose 8788, 8791, 8792 or a debugging service publicly.
+- [Funnel](https://tailscale.com/docs/features/tailscale-funnel) on **443** terminates TLS and forwards to the MCP-only listener on `127.0.0.1:8787` by default. Use the development machine's HTTPS ts.net origin, `tunnel.mode: off` and `server.public_host: 127.0.0.1`. Skip this step if using another HTTPS endpoint.
+
+The command checks the running service's identity and reads back the mappings. Verify HTTPS reachability and actual Gemini tool use separately. Complete [first sign-in](#first-sign-in-and-password-changes) before approving the browser device.
+
+### Browser computer
+
+Finish Ego Lite onboarding so `ego-browser` is available. In the Host's Ego Lite profile, add `gemini.google.com` to the permanent exceptions of any installed tab discard extension, such as Auto Tab Discard. Reopen settings to verify. Preserve other exceptions and power settings. Skip this step if no such extension is installed.
+
+Choose the standalone Host archive for the browser computer's OS and CPU. Verify its checksum, unpack it and run the following from its directory. It includes Node. With the full package and a compatible Node runtime, replace `bin/gemux-host` with `node scripts/ego-host.mjs` and `bin/gemux-host-service` with `node scripts/host-service.mjs`.
+
+```sh
+mkdir -m 700 -p "$HOME/.gemux-host"
+key="$HOME/.gemux-host/device"
+bin/gemux-host --setup --space-name gemux --key "$key" --remote auto --install-service
+```
+
+Complete any Google challenge yourself, return the dedicated space to the agent and rerun the same command. For multiple matches run `bin/gemux-host --discover` and replace `auto` with the chosen private origin. Match the request ID in the signed-in **Connections → Ego Lite → gemux Host** dialog before approving. Keep the device credential in the private directory and reuse it on this device only. Never transfer the development machine's `bridge-key` here.
+
+Setup exits after preparation. With `--install-service` it also registers the user service. For a separate preview, omit that flag, then run `bin/gemux-host-service plan --remote auto --space-name gemux --key "$key"`. Replace `plan` with `install` to apply. Check `bin/gemux-host-service status`.
+
+Approval is staged for five minutes. The current Host keeps its credentials until the approved computer has safely stored its own key and acknowledged activation. If the final response is lost, resume on that same computer with `bin/gemux-host --resume-pair --remote auto --key "$key"`. Revocation stops new claims without clearing unresolved sends or releasing their write locks. To return to a local Host after pairing, choose **本机** on Connections and use the newly generated `local-host-<id>` file under the private state directory. The old bridge key stays disabled.
+
+The user service uses launchd on macOS or systemd on Linux where Ego Lite is available. Keep the package and Node executable in place. Use `bin/gemux-host-service restart` or `bin/gemux-host-service uninstall` to manage it. For foreground operation use `bin/gemux-host --remote auto --space-name gemux --key "$key"` instead. For a local service omit `--remote auto` and supply the existing loopback pairing file.
+
+After pairing, `auto` reuses the recorded origin. Before replacing a Host, settle active work and reconcile uncertain sends. Keep the same Google account. Revoking a device does not restore access with the old bridge key.
+
+**Upgrading Host to a different directory** · Wait for active work to finish. Keep the private pairing file, its adjacent state files and the original space name. The service records absolute paths. Run `bin/gemux-host-service uninstall` from the old directory, then repeat the original setup with `--install-service` from the new directory using the same pairing file. Check service status and the heartbeat in Connections before removing the old package.
+
+### Remote app association
+
+If the same Gemini app is already linked, keep it. Otherwise, on the paired computer, disable clipboard history and synchronization and open the official Gemini app settings in Ego Lite. After installing the remote user service, run `"$HOME/.local/bin/gemux-host-connector"` from any directory. The managed command uses that device’s private pairing file. If you only paired the device without installing the service, use `bin/gemux-host-connector --key "$key"` from the standalone package directory, or `node scripts/host-connector.mjs --key "$key"` from the full package. The Host requests a single transfer for 60 seconds. In **Connections → Gemini MCP** match the device and request ID before approving. Only the requesting Host process can redeem this approval. Wait for the Host's copy confirmation, paste directly into Gemini, review the requested permissions, authorize the app yourself and clear the clipboard. Do not give clipboard contents to an agent.
+
+A lost reply, expiry, revocation or configuration change requires a fresh request. Approval alone does not prove that the address was copied or the app was linked. Test a read-only delegation in an isolated worktree and confirm the result in the original session.
+
+### Build the standalone Host locally
+
+On the target macOS or Linux architecture, supply an official Node archive and its independently verified SHA-256 digest. Use a new, empty output directory. The build includes the runtime and license notices. It does not include your installation state, project or credentials.
+
+```sh
+pnpm host:package --node-archive "$NODE_ARCHIVE" --node-sha256 "$NODE_SHA256" --output-dir "$OUTPUT_DIR"
+pnpm host:verify --node-archive "$NODE_ARCHIVE" --node-sha256 "$NODE_SHA256" --output-dir "$OUTPUT_DIR"
+```
+
 ## Register OMP or Hermes
 
-The initial `--init` configuration has a workspace named `project`. It does not create OMP or Hermes credentials. Back up the configuration before editing. Append the entries you need to the existing `upstream_agents` list in the private YAML file. Keep unrelated entries. Give each adapter its own token in the private environment file. Generate at least 32 random bytes per token locally, use hexadecimal encoding and keep both files owner-only. Never put token values in YAML or in chat.
+The initial `--init` configuration has a workspace named `project`. On new installations `--agent omp` or `--agent hermes` registers the selected adapter with its own credential. Skip that entry below. Back up the configuration before editing. Append the entries you need to the existing `upstream_agents` list in the private YAML file. Keep unrelated entries. Give each adapter its own token in the private environment file. Generate at least 32 random bytes per token locally, use hexadecimal encoding and keep both files owner-only. Never put token values in YAML or in chat.
 
 ```yaml
   - id: omp

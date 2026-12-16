@@ -1,6 +1,6 @@
 {
   "name": "@tiezbro/gemux",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Gemini multiplexer for controlled development tasks",
   "repository": {
@@ -22,6 +22,8 @@
     "build": "node scripts/build.mjs",
     "package": "node scripts/package.mjs",
     "verify:package": "node scripts/verify-package.mjs",
+    "host:package": "node scripts/host-package.mjs",
+    "host:verify": "node scripts/host-package.mjs --verify",
     "portable": "node scripts/portable.mjs",
     "verify:portable": "node scripts/portable.mjs --verify",
     "smoke": "node scripts/smoke.mjs",

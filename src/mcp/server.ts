@@ -1,5 +1,6 @@
 import { once } from 'node:events'
-import { createServer, type IncomingMessage } from 'node:http'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { answerListenerCheck } from '../hosts/listener-proof.js'
 import { nativeActor } from '../hosts/native.js'
 import { getRequestListener, type HttpBindings } from '@hono/node-server'
 import { Hono } from 'hono'
@@ -14,6 +15,7 @@ import { isConsolePath, checkLocalConsole, type WebConsole } from '../control-we
 import { Sessions, type NativeCall } from './protocol.js'
 
 interface Options {
+  stateDir?: string
   config: () => Config
   host: ToolHost
   console?: WebConsole
@@ -28,10 +30,12 @@ interface Options {
 async function listen(
   app: Hono<{ Bindings: HttpBindings }>, hostname: string, port: number,
   guard: (request: IncomingMessage) => number | undefined,
+  probe?: (request: IncomingMessage, response: ServerResponse) => boolean,
 ) {
   app.onError(() => new Response(null, { status: 500 }))
   const handle = getRequestListener(app.fetch, { overrideGlobalObjects: false })
   const http = createServer((request, response) => {
+    if (request.method === 'HEAD' && probe?.(request, response)) return
     const status = guard(request)
     if (status) response.writeHead(status, { 'Content-Length': 0 }).end()
     else void handle(request, response)
@@ -131,6 +135,7 @@ export async function listenMcp(options: Options) {
       if (status === 404 && req.method === 'GET') options.tunnel?.observe(req.url)
       return status
     },
+    (req, res) => ready && !!options.stateDir && answerListenerCheck(req, res, 'public', config(), options.stateDir),
   )
   try {
     const control = await listen(north, '127.0.0.1', testLoopback ? ports.control : 8788, req =>

@@ -11,6 +11,9 @@ import { z, ZodError } from 'zod'
 import { id, southInputs } from '../mcp/contracts.js'
 import { appMention, problem } from '../config/schema.js'
 import { defaultSendConfigured } from '../browser/preferences.js'
+import { ConnectorClaim } from '../hosts/connector-claim.js'
+import type { HostBridge } from '../browser/bridge.js'
+import type { TailscaleStatus } from '../hosts/tailscale.js'
 import type { HostBlock } from '../browser/bridge-client.js'
 
 const hostNotices: Record<HostBlock, string> = {
@@ -27,6 +30,8 @@ export interface ConsoleOptions {
   engine: Engine
   store: Store<JobData, TurnData>
   tunnel?: TunnelHealth
+  network?: () => Promise<TailscaleStatus>
+  bridge?: HostBridge
   runtime?: () => {
     executor?: boolean; web?: boolean; tabs?: number; concurrency?: number; activeSlots?: number
     blockReason?: HostBlock
@@ -179,6 +184,35 @@ function diagnostics({ config, store, runtime, tunnel }: ConsoleOptions) {
 export function createConsoleApi(options: ConsoleOptions) {
   const app = new Hono()
   const { config, store, engine, autostart, runtime, onboarding } = options
+  const connector = new ConnectorClaim(config)
+  options.bridge?.attachConnector(connector)
+  // Reads are scoped to opening the connection page or an explicit check.
+  // Do not spawn a CLI for every overview poll.
+  let network: Omit<TailscaleStatus,'dnsName'> = {state:'unknown'}
+  let checkedAt = 0
+  let pending: Promise<void> | undefined
+  function readNetwork() {
+    if (!options.network || Date.now() - checkedAt < 5000) return
+    return pending ??= options.network().then(({state,version,serve,funnel,serveConflict,funnelConflict}) => {
+      network = {state,version,serve,funnel,serveConflict,funnelConflict}
+    }, () => {network = {state:'unknown'}}).finally(() => {checkedAt = Date.now(); pending = undefined})
+  }
+  function connections() {
+    const bridge = options.bridge
+    const snapshot = bridge?.devices
+    const remote = !!config.current.bridge?.private_origin
+    return {
+      mode: snapshot?.current?.local || config.current.egolite.launch === 'start' ? 'local' : remote ? 'remote' : 'unknown',
+      privateGateway: remote,
+      network: checkedAt && Date.now() - checkedAt < 90_000 ? network : {state:'unknown'},
+      checkedAt: checkedAt || undefined,
+      host: {
+        connectorClaim: connector.view(),
+        legacy: snapshot?.legacy, ...snapshot?.current, paired: !!snapshot?.current, online: bridge?.connected ?? runtime?.().web ?? false,
+        seen: bridge?.lastHeartbeat, pending: snapshot?.pending ?? [], issue: bridge?.blockReason,
+      },
+    }
+  }
   const clean = <T>(data: T) => sanitize(data, config.current)
   app.onError((e, c) => {
     const code = e instanceof ZodError || e instanceof SyntaxError ? 'INVALID_REQUEST'
@@ -194,14 +228,37 @@ export function createConsoleApi(options: ConsoleOptions) {
   })
   app.get('/diagnostics', async c => {
     if (!managedIssue(config, runtime?.().tunnelProcess)) await options.tunnel?.check(true)
-    return c.json(clean(diagnostics(options)))
+    await readNetwork()
+    return c.json(clean({ ...diagnostics(options), connections: connections() }))
   })
   const hostOptions = () => ({
     ...onboarding, config: config.current, configPath: config.configPath, envFile: config.envFile,
   })
-  app.get('/hosts', async c => c.json(clean({
-    available: !!onboarding, hosts: onboarding ? await discoverHosts(hostOptions()) : [],
-  })))
+  app.get('/hosts', async c => {
+    const [hosts] = await Promise.all([onboarding ? discoverHosts(hostOptions()) : [], readNetwork()])
+    return c.json(clean({available: !!onboarding, hosts, connections: options.network ? connections() : undefined}))
+  })
+  app.post('/device/connector', async c => {
+    const { id, device } = z.strictObject({
+      id: z.string().regex(/^[a-f0-9]{24}$/), device: z.string().regex(/^[a-f0-9]{16}$/), confirmed: z.literal(true),
+    }).parse(await c.req.json())
+    if (options.bridge?.devices?.current?.id !== device || !connector.approve(id, device)) {
+      return c.json({error:'CONFIG_CONFLICT'},409)
+    }
+    return c.json({approved:true})
+  })
+  app.post('/device', async c => {
+    const body = await c.req.json()
+    if (!options.bridge) return c.json({error:'NO_REMOTE_HOST'},409)
+    // Revocation must remain available even while an unresolved send holds a
+    // writer. The engine continues to protect the affected binding and tree.
+    if (body?.action !== 'revoke') {
+      if (body?.action !== 'local' && !config.current.bridge?.private_origin) return c.json({error:'NO_REMOTE_HOST'},409)
+      if (config.paused || config.pendingRestart) return c.json({error:'CONFIG_CONFLICT'},409)
+    }
+    options.bridge.changeDevice(body)
+    return c.json(clean(connections()))
+  })
   for (const operation of ['preview', 'apply']) app.post('/hosts/' + operation, async c => {
     if (!onboarding) return c.json({ error: 'ONBOARDING_UNAVAILABLE' }, 409)
     if (config.paused) return c.json({ error: 'INVALID_CONFIG' }, 409)
@@ -235,7 +292,7 @@ export function createConsoleApi(options: ConsoleOptions) {
     const issue = managedIssue(config, live?.tunnelProcess)
     if (!issue) void options.tunnel?.check()
     const payload = {
-      ...system, executor: system.connected, memory: system.memoryBytes, web: !!live?.web,
+      ...system, connections: clean(connections()), executor: system.connected, memory: system.memoryBytes, web: !!live?.web,
       executorIssue: !system.connected && live?.blockReason ? hostNotices[live.blockReason] : undefined,
       tunnel: !issue && !!options.tunnel?.online, tunnelProcess: live?.tunnelProcess,
       tabs: live?.tabs, concurrency: live?.concurrency,

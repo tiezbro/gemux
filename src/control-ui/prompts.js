@@ -1,0 +1,131 @@
+import { button, el, field, note, select, unit } from './ui.js'
+
+const install = { auto: '全自动', local: '本机一体', dev: '开发端', client: '浏览器端' }
+const modules = { network: 'Tailscale', host: 'gemux Host', agent: 'Agent', mcp: 'Agent MCP', browser: 'Ego Lite', gemini: 'Gemini MCP', repair: '连接' }
+const source = '官方仓库 https://github.com/tiezbro/gemux\n核验发行包来源、校验值和本机 --help。命令或平台不支持时只完成可行的准备，报告缺项并给出接续 Prompt。'
+const safety = '请先复核当前环境，在授权范围内复用兼容组件，变更前备份，只补缺项。本人登录或授权时打开官方页面交给我。请勿在聊天里索取或输出密码、令牌、Cookie、完整 MCP 地址或真实文件内容。'
+const report = '最后按实测列出组件版本、私有管理入口、已验证项、待处理项和下一步。'
+const tailscale = '检查 Tailscale 服务、版本和登录，确有需要且缺失时从 https://tailscale.com/download 安装。'
+const plan = '开发机复用或安装 gemux。' + tailscale + '运行 gemux --network-plan，已有配置时附 --config FILE --env-file FILE。保留现有 HTTPS 入口，勿覆盖冲突规则。'
+const service = '自动识别工作树 ROOT 和树外私有目录 DIR。对已获准继承宿主权限的 OMP 先预览 gemux --setup DIR --project ROOT --agent omp，Hermes 改用 --agent hermes。其他客户端按对应指南接入。'
+const apply = '核对预览，仅在无冲突且已授权时以相同参数追加 --apply REVISION，替换为本次返回的 revision。复用或启动 gemux 用户服务，核实客户端重载与 Agent MCP。新装提醒 admin 首登改密；核对本人浏览器显示的设备码后，在开发机用 gemux --approve-setup DEVICE_ID --state-dir DIR/state 确认。保留既有密码。'
+const mapping = '确认服务运行并获明确授权后按需执行 gemux --network-apply public --config FILE --state-dir DIR/state --env-file FILE，参数取自实际服务。核实映射回读及 HTTPS 可达性。仅公开 Gemini MCP，后台、Agent MCP 和 Host 保持私有。'
+const devSetup = [plan, service, '预览时附 --public-origin HTTPS_ORIGIN。远程时还需 --private-origin PRIVATE_ORIGIN，取开发机的私有 Serve 来源（8443）。缺少已有公网入口时按计划选同机 Funnel 来源（443）。',
+  apply, mapping + '仅启用私有 Serve 时将 public 换为 private，两者都需要且均已获准时用 both。']
+const hostSetup = [
+  '检查 Ego Lite 和 ego-browser，缺失时从 https://lite.ego.app/ 安装并完成首次引导。优先复用兼容的 gemux Host，使用自带运行时的 bin/gemux-host 或在匹配版本的包中用 node scripts/ego-host.mjs 替代。NAME 取专用空间名。',
+  '在 gemux Host 使用的 Ego Lite 配置档中检测标签页休眠插件（如 Auto Tab Discard）。未安装则跳过。对每个已安装的插件，仅将 gemini.google.com 自动加入永久不休眠名单，已有则不重复添加。保留其他规则和全局节能设置。保存后重新打开设置核实，无法配置或核实时报告原因并继续安装。',
+]
+const localHost = '本机运行 bin/gemux-host --setup --space-name NAME --key DIR/state/bridge-key --install-service，使用本机已有密钥的绝对路径。'
+const remoteHost = '远程时，' + tailscale + '在浏览器电脑运行 bin/gemux-host --setup --space-name NAME --key FILE --remote auto --install-service。FILE 是自有私有目录（0700）内设备文件的绝对路径。首次需使用新文件名，后续复用，不得复制开发机密钥。'
+const pair = '在获准私网中发现开发机。多目标时用 --discover 列出候选，请我选择后替换 auto。核对双方身份与请求指纹，首次连接仅在获授权后确认。'
+const resume = '遇到登录挑战时由本人处理，保留空白 Gemini 首页。本人明确点击「交还给 Agent」后复跑原命令。核实用户级后台服务、心跳与专用空间控制。'
+const browser = '检查专用空间和 Google 登录，在官方页面引导我完成 Gemini 自定义应用关联与授权。'
+const associate = '仅在远程首次关联且设备已配对时，在浏览器电脑关闭剪贴板同步和历史，运行 "$HOME/.local/bin/gemux-host-connector"。请我在「连接 → Gemini MCP」核对设备和请求号，60 秒内允许领取一次。由本人粘贴到官方页面并授权，之后清除剪贴板。不要读取剪贴板内容。'
+const verify = '两端就绪后，从原 Agent 会话发起隔离工作树的只读委派，核对原生领取、读取结果与原会话收件。'
+
+const installs = {
+  auto: ['请自动判断本机或远程开发，检查两端执行权限，安装并配置 gemux。', ...devSetup,
+    '若无权操作另一端，先完成本端，再生成仅含剩余步骤的另一端安装 Prompt。',
+    ...hostSetup, localHost, remoteHost + pair, resume, browser, associate, verify],
+  local: ['请在本机完成 gemux 一体化安装。', plan, service, '预览时附 --public-origin HTTPS_ORIGIN，复用现有入口。只有需要 Funnel 时才应用公网映射。',
+    apply, mapping, ...hostSetup, localHost, resume, browser, verify],
+  dev: ['请仅配置 gemux 远程开发主机。', ...devSetup, '浏览器设备未就绪时提供浏览器端接续 Prompt。', verify],
+  client: ['请仅在 Ego Lite 电脑上配置 gemux Host。无需安装完整服务端。', ...hostSetup,
+    remoteHost, pair, resume, browser, associate, '打开私有管理页，交由开发端完成隔离委派验证。'],
+}
+
+const networkSteps = {
+  login: '上次检测到开发机的 Tailscale 需要登录。复核登录状态，引导我完成官方授权。',
+  stopped: '上次检测到开发机的 Tailscale 服务已停止。检查已安装的服务并按需启动。',
+  absent: '上次未发现开发机的 Tailscale。先核实安装位置及必要性，确有需要再安装。',
+  online: '上次检测到开发机的 Tailscale 在线。继续核实目标服务的可达性和访问权限。',
+}
+
+function repairKey(facts) {
+  const state = facts.network?.state
+  const needsNetwork = facts.mode === 'remote' || facts.tunnel !== true
+  if (needsNetwork && (state === 'login' || state === 'stopped' || (state === 'absent' && facts.mode === 'remote'))) return 'network'
+  if (facts.host?.online === false) return 'host'
+  if (facts.web === false) return 'browser'
+  if (facts.tunnel === false || facts.primaryLinked === false) return 'gemini'
+  return 'repair'
+}
+
+function repairSteps(key, facts) {
+  const state = facts.network?.state
+  switch (key) {
+    case 'agent':
+      return ['请检查开发机的 Agent 连接。', facts.managed === true ?
+        '曾检测到受管配置，先核实目标适配器是否已加载。' : '先只读嗅探本体与适配器，区分未安装、配置不可读及冲突。',
+        '仅为获准的客户端修复缺项，保留已有 MCP 条目，核实重载和实际工具调用。']
+    case 'mcp':
+      return ['请核实开发机本地的 Agent MCP。', '检查 gemux 服务、回环监听、当前客户端独立凭据及适配器加载状态。不要开放公网访问。',
+        '从原会话核实可用工具，分别记录发现、实际委派和收件证据。']
+    case 'gemini':
+      return ['请核实开发机的 Gemini MCP 入口。', facts.tunnel === true ?
+        '上次 HTTPS 检查通过，请复用原入口并重新检查。' : '公网连通性待核实。检查原有 HTTPS 入口与证书，不因短暂中断更换地址。',
+        facts.primaryLinked === true ? '历史上有过原生领取记录，仍需核对当前应用关联。' :
+          '核实专用空间的应用关联及提及名，区分公网可达与原生领取。', verify]
+    case 'browser':
+      return ['请在浏览器电脑上核查 Ego Lite。', facts.web === true ?
+        '曾检测到网页执行通道，继续检查实际页面控制和登录状态。' : '先确认用户会话、浏览器与 ego-browser 是否可用。',
+        '保护原标签页、草稿及已有聊天，勿重复投递。', browser]
+    case 'network':
+      return ['请检查开发机的 Tailscale 连接。', typeof state === 'string' && Object.hasOwn(networkSteps, state) ?
+        networkSteps[state] : '网络状态待核实。检查服务、版本及登录状态。',
+        '保留网络策略和已有域名，复查私网连接及公网工具入口。']
+    case 'host':
+      if (facts.mode === 'local') return ['请检查本机 gemux Host。', '检查用户会话、自启服务与本机通信，保留原有配置。核实心跳与专用空间控制。']
+      return ['请在浏览器电脑上检查 gemux Host 服务。', facts.host?.paired === true ?
+        '保留原配对，先核实当前用户会话、后台服务和网络。' : '若尚未配对，先确认目标设备及所需权限。',
+        '仅在版本不兼容时等待在途任务收尾再升级。检查服务心跳和实际浏览器控制能力。']
+    default:
+      return ['请诊断 gemux 连接。', '故障原因待核实。依次检查本机服务、网络、浏览器和工具调用。仅修复已确认的故障并复查。']
+  }
+}
+
+// The clipboard is an instruction boundary. Never interpolate diagnostic text,
+// hostnames, task contents, paths, identifiers or other configuration values.
+export function buildPrompt(key, facts = {}) {
+  if (key === 'verify') return [
+    '请在获准的开发机上仅验证 gemux 只读委派，不修改服务配置或业务文件。',
+    '1. 使用专门的临时 Git 工作树及其中的原生 Agent 会话。生成内容随机的 probe.txt，勿把答案放入委派消息。',
+    '2. 从该会话向 Gemini 发起一次只读委派，要求读取该文件首行并原样返回。无法在隔离环境委派时报告阻塞原因，勿改用业务目录。',
+    '3. 核实 claim_turn、batch_read、submit_turn 的真实记录，比对返回值。不要用模拟结果或上游代读代替。',
+    '4. 分别报告文件比对、原会话收件和终端显示的证据，未观察到的结果标记为未知。只清理本次创建的临时数据，不输出密钥或完整 MCP 地址。',
+  ].join('\n')
+  const [goal, ...steps] = Object.hasOwn(installs, key) ? installs[key] : repairSteps(key === 'repair' ? repairKey(facts) : key, facts)
+  return [goal, source, safety, '', ...steps.map((s, i) => (i + 1) + '. ' + s), '', report].join('\n')
+}
+
+export function promptGuide(u, key = 'auto') {
+  const data = u.data || {}
+  const facts = {
+    ...data.connections, primaryLinked: data.primaryLinked, tunnel: data.tunnel, web: data.web,
+    managed: u.hostSnapshot?.hosts?.some(item => item.status === 'managed'),
+  }
+  const setup = Object.hasOwn(install, key)
+  const test = key === 'verify'
+  const title = setup ? '配置向导' : test ? '测试委派' : (modules[key] || '连接') + ' · 修复 Prompt'
+  const prompt = el('textarea', { readonly: true, rows: 11, spellcheck: 'false' }, buildPrompt(key, facts))
+  const status = el('p', { class: 'note', role: 'status' }, test ?
+    '复制后交给开发机上的 Agent 执行。此页面不会派单或更改验证记录。' : '复制给能操作目标设备的 Agent。仅复制说明，不会自动执行。')
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(prompt.value)
+      status.textContent = '已复制。请在对应设备的 Agent 会话中粘贴。'
+    } catch {
+      prompt.focus()
+      prompt.select()
+      status.textContent = '已选中 Prompt，请按 ⌘C 或 Ctrl+C 复制。'
+    }
+  }
+  u.dialog(title, [
+    setup && unit('安装范围', '全自动会先识别环境和两端操作权限。',
+      select('安装范围', Object.entries(install), key, value => promptGuide(u, value))),
+    field('Agent Prompt', prompt),
+    status,
+    !setup && !test && note('状态来自最近一次检测。操作前请复查，保留现有配置。'),
+  ], [button('完成', u.close), button('复制 Prompt', copy, 'copy', 'btn main')], { wide: true })
+}

@@ -7,10 +7,11 @@ import { matches } from '../mcp/auth.js'
 import { consoleAccount, nonce } from './credentials.js'
 import type { localConnector } from './connector.js'
 
-export type Mode = 'loopback' | 'lan' | 'tls'
+export type Mode = 'loopback' | 'lan' | 'tls' | 'serve'
 export type WebEnv = { Bindings: HttpBindings }
 type Session = {
   origin: string, ip: string, csrf: string, end: number, last: number,
+  serveUser?: string,
   revision: number, setupId?: string,
   confirmation?: { challenge: string; revision: string; expires: number },
 }
@@ -31,20 +32,22 @@ export function sessions(
   app: Hono<WebEnv>, mode: Mode, auth: Awaited<ReturnType<typeof openSessions>>, status: () => object | Promise<object>, loginUrl?: string,
   connector?: ReturnType<typeof localConnector>,
 ) {
-  const secure = mode === 'tls'
+  const secure = mode === 'tls' || mode === 'serve'
   const name = secure ? '__Host-gemux' : 'gemux-local'
   const path = secure ? '/' : base + '/'
   const cookies = { httpOnly: true, sameSite: 'Strict' as const, secure, path }
   const { sessions, account } = auth
   const failures = new Map<string, number[]>()
-  const address = (c: Context<WebEnv>) => c.env.incoming.socket.remoteAddress!
+  const address = (c: Context<WebEnv>) =>
+    (mode === 'serve' && c.req.header('x-forwarded-for')) || c.env.incoming.socket.remoteAddress!
+  const serveUser = (c: Context<WebEnv>) => mode === 'serve' ? c.req.header('tailscale-user-login') : undefined
   const origin = (c: Context<WebEnv>) => (secure ? 'https://' : 'http://') + c.req.header('host')!.toLowerCase()
 
   function lookup(c: Context<WebEnv>) {
     const id = getCookie(c, name)
     if (!id) return
     const session = sessions.get(id)
-    if (!session || session.ip !== address(c) || session.origin !== origin(c)) return
+    if (!session || session.ip !== address(c) || session.origin !== origin(c) || session.serveUser !== serveUser(c)) return
     const now = Date.now()
     if (session.revision !== account.revision || session.end <= now || now - session.last >= idle) {
       sessions.delete(id)
@@ -80,7 +83,8 @@ export function sessions(
     }
     if (sessions.size >= 64) sessions.delete(sessions.keys().next().value!)
     const session: Session = {
-      revision: account.revision, ip: address(c), origin: origin(c), csrf: nonce(), last: now, end: now + maxAge * 1000,
+      revision: account.revision, ip: address(c), origin: origin(c), serveUser: serveUser(c),
+      csrf: nonce(), last: now, end: now + maxAge * 1000,
       setupId: pending ? randomBytes(12).toString('hex') : undefined,
     }
     const id = nonce()
@@ -113,7 +117,9 @@ export function sessions(
     if (body.action === 'approve-setup') {
       if (mode !== 'loopback') return c.json({ code: 'FORBIDDEN' }, 403)
       if (!attempt('owner-' + ip)) return limited()
-      if (!account.ownsSetup(body.code) || typeof body.setupId !== 'string') return c.json({ code: 'FORBIDDEN' }, 403)
+      if (typeof body.setupId !== 'string' || !(account.ownsSetup(body.code) || account.acceptsProof(body.setupId, body.proof))) {
+        return c.json({ code: 'FORBIDDEN' }, 403)
+      }
       const target = [...sessions.values()].find(item => item.setupId === body.setupId)
       if (!target || target.end <= Date.now() || Date.now() - target.last >= idle) return c.json({ code: 'NOT_FOUND' }, 404)
       delete target.setupId
@@ -146,7 +152,7 @@ export function sessions(
     const revision = account.revision
     // The well-known password can only request setup. No browser receives
     // operator access until ownership is proven and a new password is saved.
-    const pending = account.initial && body.password === '123456'
+    const pending = account.initial && body.password === '888888'
     if (body.username !== 'admin' ||
         !(pending || account.ownsSetup(body.password) || await account.verify(body.password)) ||
         revision !== account.revision) return c.json({ code: 'UNAUTHORIZED' }, 401)

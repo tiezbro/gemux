@@ -1,5 +1,5 @@
 import { lstat, readlink, realpath } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import { inside } from '../config/paths.js'
 import { problem } from '../config/schema.js'
@@ -11,6 +11,11 @@ const manifest = z.object({
   owner: z.literal('@tiezbro/gemux'), managed_cli: z.literal(true),
   platform: z.enum(['linux', 'darwin']), configPath: z.string().optional(), envFile: z.string().optional(),
   history: z.array(release).min(1), releases: z.record(release, z.string().regex(/^[a-f0-9]{64}$/)),
+  configs: z.record(release, z.object({
+    configPath: z.string(), envFile: z.string().optional(),
+    sourceCli: z.string().refine(path => isAbsolute(path) && !/[\x00-\x1f]/.test(path) &&
+      join(dirname(dirname(path)), 'dist/cli.js') === path).optional(),
+  })).optional(),
 })
 
 /** Native loaders run package files directly. Check all dependencies and
@@ -63,8 +68,9 @@ export async function hostLaunch(options: HostOptions, home: string, host: HostN
     if (state.platform !== platform || !Object.hasOwn(state.releases, active)) throw Error()
     const entry = (id: string) => join(root, id, 'dist/cli.js')
     if (hint !== undefined && (hint !== stable || cliPath !== entry(active))) throw Error()
-    if (!direct && (!state.configPath || state.configPath !== await realpath(options.configPath) ||
-        state.envFile !== (options.envFile ? await realpath(options.envFile) : undefined))) return local
+    const sameConfig = state.configPath && state.configPath === await realpath(options.configPath) &&
+      state.envFile === (options.envFile ? await realpath(options.envFile) : undefined)
+    if (!direct && !sameConfig) return local
     if (await readlink(join(root, 'current')) !== active) throw Error()
     for (const file of host === 'pi' ? ['cli.js', 'index.js'] : ['cli.js']) {
       const actual = join(root, active, 'dist', file)
@@ -72,7 +78,19 @@ export async function hostLaunch(options: HostOptions, home: string, host: HostN
       if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o022) ||
           await realpath(join(root, 'current/dist', file)) !== actual) throw Error()
     }
-    return { ...local, cliPath: stable, previous: Object.keys(state.releases).map(entry), active }
+    const previous = Object.keys(state.releases).map(entry)
+    // Treat only recorded native setup paths as candidates. inspect() still
+    // compares the complete registration, including the agent and manifest.
+    if (sameConfig && (host === 'omp' || host === 'hermes')) {
+      for (const id of state.history) {
+        if (!Object.hasOwn(state.releases, id)) continue
+        const origin = state.configs?.[id]
+        if (origin?.sourceCli && origin.configPath === state.configPath && origin.envFile === state.envFile) {
+          previous.push(origin.sourceCli)
+        }
+      }
+    }
+    return { ...local, cliPath: stable, previous, active }
   } catch {
     throw problem('UNSAFE_MANAGED_CLI')
   }

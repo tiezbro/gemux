@@ -1,13 +1,16 @@
 #!/usr/bin/env node
-// Run beside Ego Lite over the paired VM's loopback-only SSH forward.
-import { spawn } from 'node:child_process'
+// Run beside Ego Lite. Local forwarding and approved Tailscale hosts use distinct credentials.
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash, createHmac, randomUUID } from 'node:crypto'
 import { constants, realpathSync } from 'node:fs'
-import { open, writeFile, rename, unlink } from 'node:fs/promises'
+import { lstat, open, writeFile, rename, unlink } from 'node:fs/promises'
+import { userInfo } from 'node:os'
+import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { taskModelLabels } from './ego-worker.mjs'
+import { discoverHosts, pairRemote, readRemote, resumePair, validOrigin } from './host-pair.mjs'
 
 const log = record => console.log(JSON.stringify({time:new Date().toISOString(),...record}))
 const tabLimit = 7 // One of Ego's eight page slots is reserved for account pairing.
@@ -29,12 +32,20 @@ const diagnostics = new Set([...Object.keys(human),'PRIVATE_KEY_REQUIRED','PAGE_
   'PAGE_NOT_READY','PAGE_CAPACITY','EGO_UNAVAILABLE','EGO_PAGE_UNRESPONSIVE','EGO_PAGE_EVALUATION_TIMED_OUT',
   'MODEL_UNAVAILABLE','ATTACHMENT_CHANGED','ATTACHMENT_FORBIDDEN','BRIDGE_AUTH','BRIDGE_IN_USE',
   'INVALID_BRIDGE_TOKEN','INVALID_BRIDGE_URL','FORBIDDEN','ENOENT','EACCES','ELOOP','BROWSER_OPERATION',
-  'EGO_SPACE_PROBE_FAILED'])
+  'EGO_SPACE_PROBE_FAILED','TAILNET_UNAVAILABLE','HOST_UNREACHABLE','NO_SERVER','MULTIPLE_SERVERS',
+  'DISCOVERY_LIMIT','PAIRING_FILE_IN_USE','PAIRING_TIMEOUT','PAIRING_REFUSED','DEVICE_MISMATCH','NO_PENDING_PAIR'])
 const delayed = code => typeof code==='string' && /^EGO_PAGE_(?:[A-Z0-9]+_)*(?:TIMED_OUT|UNRESPONSIVE)$/.test(code)
 const safeCode = e => diagnostics.has(e?.code) ? e.code : delayed(e?.code) ? 'EGO_PAGE_TIMED_OUT' : 'HOST_FAILURE'
 const phases = new Set(['account','open','ownership','preferences','empty','application','choose','selected',
   'authorize','prepare','upload','send','receipt','inspect','close'])
-const usage = 'node scripts/ego-host.mjs (--space ID [--pair --anchor p1] | --space-name NAME) --key PRIVATE_FILE [--url http://127.0.0.1:8791] [--once N]'
+const usage = [
+  'node scripts/ego-host.mjs --setup --space-name NAME --key PRIVATE_FILE [--remote auto|HTTPS_ORIGIN | --url LOOPBACK] [--install-service]',
+  'node scripts/ego-host.mjs (--space ID [--pair --anchor p1] | --space-name NAME) --key PRIVATE_FILE [--url http://127.0.0.1:8791] [--once N]',
+  'node scripts/ego-host.mjs --discover',
+  'node scripts/ego-host.mjs --remote auto|HTTPS_ORIGIN --pair --space ID [--anchor p1] --key NEW_PRIVATE_FILE',
+  'node scripts/ego-host.mjs --remote auto|HTTPS_ORIGIN --resume-pair --key PRIVATE_FILE',
+  'node scripts/ego-host.mjs --remote auto|HTTPS_ORIGIN --space-name NAME --key PRIVATE_FILE [--once N]',
+].join('\n')
 
 async function secret(file,limit=4096) {
   const f = await open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
@@ -58,6 +69,21 @@ export async function pinAccount(key, observed, pair, io={read:secret,write:writ
   return observed
 }
 
+// Runs in Ego's runtime. Resolve a numeric handle to one agent-owned name
+// before using its 2.3 API. driveInSpace rechecks the returned handle.
+async function bindSpace(id) {
+  if (typeof id==='string') return typeof createTaskSpace==='function' ? createTaskSpace(id) : taskSpace(id)
+  if (typeof useTaskSpace!=='function') return taskSpace(id)
+  const spaces=await listTaskSpaces()
+  const matches=spaces.filter(s=>s.id===id)
+  const entry=matches[0]
+  if (matches.length!==1 || entry.ownership!=='agent' || !entry.name ||
+      spaces.filter(s=>s.name===entry.name).length!==1) {
+    throw Object.assign(new Error(),{code:'EGO_SPACE_NOT_OWNED'})
+  }
+  return useTaskSpace(entry.name)
+}
+
 // Supply worker data via stdin only. Never pass the bridge key, a ticket, or
 // attachment data as command-line arguments or copy raw CLI diagnostics to logs.
 export function runEgo(space, input, launch=spawn) {
@@ -67,7 +93,7 @@ export function runEgo(space, input, launch=spawn) {
     const mod = new URL('ego-worker.mjs',import.meta.url)
     const code = 'const {driveInSpace}=await import('+JSON.stringify(mod.href)+');'+
       'try{const result=await driveInSpace('+Number(space)+',JSON.parse('+JSON.stringify(JSON.stringify(input))+'),'+
-      '()=>listTaskSpaces(),id=>taskSpace(id));console.log("GEMUX:"+JSON.stringify({result}));}'+
+      '()=>listTaskSpaces(),'+bindSpace.toString()+');console.log("GEMUX:"+JSON.stringify({result}));}'+
       'catch(e){console.log("GEMUX:"+JSON.stringify({error:e.code || "BROWSER_OPERATION",phase:e.phase,label:e.label}))}'
     let data='', error=''
     child.stdin.on('error',()=>{})
@@ -390,37 +416,101 @@ export function receiptStore(file,key,name,account) {
   }
 }
 
+async function installHostService({key,name,remote,url}) {
+  const {hostService}=await import('./host-service.mjs')
+  const args=['install','--space-name='+name,'--key',resolve(key)]
+  if (remote) args.push('--remote',remote)
+  if (url) args.push('--url',url)
+  return hostService(args,{
+    home:realpathSync(userInfo().homedir),platform:process.platform,
+    packageDir:dirname(import.meta.dirname),spawn:spawnSync,
+  })
+}
+
+async function exists(path) {
+  try { await lstat(path);return true }
+  catch (e) { if(e.code==='ENOENT') return false; throw e }
+}
+
+// This is a finite bootstrap, never the job polling loop. Tailscale and
+// service credentials stay in the parent, outside Ego's script environment.
+export async function setupHost({key,name,remote,url,install,signal},
+    {launch=runEgo,event=log,pairing,installer=installHostService}={}) {
+  let device,account
+  if (remote) {
+    if (await exists(key)) device=await readRemote(key,remote)
+    account=device?.account
+  } else {
+    if (!/^[a-f0-9]{64}$/.test(await secret(key))) throw failure('INVALID_BRIDGE_TOKEN')
+    if (await exists(key+'.account')) account=await secret(key+'.account')
+  }
+  const ready=await launch(0,{op:'setup',name,account}).catch(e=>{
+    if (Object.hasOwn(human,e.code)) event({...humanPrompt(0,e.code,e.label),
+      hint:human[e.code]+' 处理后在原空间保留空白 Gemini 首页，点击「交还给 Agent」，再运行相同的初始化命令。'})
+    throw e
+  })
+  if (!Number.isSafeInteger(ready.space) || ready.space<1 || !pageLabel(ready.anchor) ||
+      !/^[a-f0-9]{64}$/.test(ready.account) || (account && account!==ready.account)) throw failure('PAGE_MISMATCH')
+  signal?.throwIfAborted()
+  if (!remote) await pinAccount(key,ready.account,true)
+  else if (!device) await pairRemote({remote,key,account:ready.account,event,signal},pairing)
+  else if (await exists(key+'.pending')) await resumePair({remote,key,event,signal},pairing)
+  signal?.throwIfAborted()
+  const service=install ? await installer({key,name,remote,url}) : undefined
+  event({event:'setup-ready',mode:remote?'remote':'local',reused:!!account,
+    service:service?.active?'active':'not-checked',
+    hint:install?'请在连接页核实 Host 心跳和真实委派。':'使用相同参数加 --install-service 注册用户后台服务。'})
+}
+
 async function main() {
   const {values:v}=parseArgs({options:{
-    space:{type:'string'}, 'space-name':{type:'string'}, key:{type:'string'}, url:{type:'string',default:'http://127.0.0.1:8791'},
-    pair:{type:'boolean'}, anchor:{type:'string',default:'p1'}, once:{type:'string'}, help:{type:'boolean'},
+    space:{type:'string'}, 'space-name':{type:'string'}, key:{type:'string'}, url:{type:'string'},
+    discover:{type:'boolean'}, remote:{type:'string'}, 'resume-pair':{type:'boolean'},
+    setup:{type:'boolean'}, 'install-service':{type:'boolean'},
+    pair:{type:'boolean'}, anchor:{type:'string'}, once:{type:'string'}, help:{type:'boolean'},
   }})
+  if (v.discover && Object.keys(v).length===1) return log({event:'discovered',origins:await discoverHosts()})
+  if (v['resume-pair'] && v.key && (v.remote==='auto' || validOrigin(v.remote)) && Object.keys(v).length===3) {
+    return resumePair({remote:v.remote,key:v.key,event:log})
+  }
+  const setupInvalid=v.setup ? (!v['space-name'] || v.anchor!==undefined || v.once!==undefined ||
+    (v.url!==undefined && (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/?$/.test(v.url)||!URL.canParse(v.url))))
+    : v['install-service']
+  v.anchor??='p1'
   const name=v['space-name']
   const invalid=name===undefined ? (!/^[1-9]\d*$/.test(v.space??'') || !Number.isSafeInteger(Number(v.space)))
     : (!name.trim() || name.length>100 || /[\x00-\x1f]/.test(name) || v.pair || v.space!==undefined)
-  if (v.help || !v.key || invalid ||
+  if (v.help || v.discover || v['resume-pair'] || !v.key || invalid || setupInvalid || (v.remote!==undefined &&
+      ((v.remote!=='auto' && !validOrigin(v.remote)) || v.url!==undefined || (!name && (!v.pair || v.once)))) ||
       !/^p[1-9]\d*$/.test(v.anchor) || (v.once!==undefined&&!/^[1-9]\d?$/.test(v.once))) {
     console.log(usage)
     process.exitCode=v.help?0:2
     return
   }
-  const {BridgeClient,runGeminiHost}=await import('../dist/index.js')
-  const token=await secret(v.key)
-  const bridge=new BridgeClient({token,url:v.url})
   const stop=new AbortController()
   process.on('SIGTERM',()=>stop.abort())
   process.on('SIGINT',()=>stop.abort())
+  if (v.setup) return setupHost({key:v.key,name,remote:v.remote,url:v.url,install:v['install-service'],signal:stop.signal})
+  const drive=input=>runEgo(v.space,input)
+  const observe=()=>drive({op:'account',page:v.anchor}).catch(e=>{
+    if (Object.hasOwn(human,e.code)) log(humanPrompt(v.space,e.code,e.label??v.anchor))
+    throw e
+  })
+  if (v.remote && v.pair) {
+    const {account}=await observe()
+    return pairRemote({remote:v.remote,key:v.key,account,event:log,signal:stop.signal})
+  }
+  const device=v.remote ? await readRemote(v.key,v.remote) : undefined
+  const token=device?.token??await secret(v.key)
+  const {BridgeClient,runGeminiHost}=await import('../dist/index.js')
+  const bridge=new BridgeClient({token,url:device?.origin??v.url??'http://127.0.0.1:8791',remote:!!device,nodeId:device?.nodeId})
   if (!name) {
-    const drive=input=>runEgo(v.space,input)
-    const observed=await drive({op:'account',page:v.anchor}).catch(e=>{
-      if (Object.hasOwn(human,e.code)) log(humanPrompt(v.space,e.code,e.label??v.anchor))
-      throw e
-    })
+    const observed=await observe()
     const account=await pinAccount(v.key,observed.account,v.pair)
     const port=createEgoPort({space:v.space,anchor:v.anchor,account,drive})
     return serve(bridge,port,stop,v,runGeminiHost)
   }
-  const account=await secret(v.key+'.account')
+  const account=device?.account??await secret(v.key+'.account')
   if (!/^[a-f0-9]{64}$/.test(account)) throw failure('PRIVATE_KEY_REQUIRED')
   const receipts=receiptStore(v.key+'.pages',token,name,account)
   // Only restart the idle control loop. Never retry a wake, a send or a tool
@@ -495,5 +585,17 @@ export async function serve(bridge,port,stop,v,runGeminiHost) {
 }
 
 if (process.argv[1] && process.argv[1]!=='-' && pathToFileURL(realpathSync(process.argv[1])).href===import.meta.url) {
-  main().catch(e=>{log({event:'error',reason:safeCode(e)});process.exitCode=1})
+  main().catch(e=>{
+    const reason=safeCode(e)
+    const hint={
+      MULTIPLE_SERVERS:'已发现多个开发主机。运行 --discover 查看候选入口，再将 --remote auto 替换为所选入口。',
+      NO_SERVER:'未找到可用开发主机。请确认两端 Tailscale 身份、开发机 Serve 和私网访问权限，再重试。',
+      PAIRING_TIMEOUT:'审批已超时。先核实开发机上的配对状态；尚未激活时使用新文件重新配对。',
+      PAIRING_REFUSED:'审批已失效或未获授权。核实设备和账号后，使用新文件重新配对。',
+      DEVICE_MISMATCH:'设备或凭据不匹配，请核实原设备。更换设备须使用新文件重新配对。',
+      NO_PENDING_PAIR:'没有未完成的激活请求，请先核实已配对设备。',
+    }[reason]
+    log({event:'error',reason,hint})
+    process.exitCode=1
+  })
 }

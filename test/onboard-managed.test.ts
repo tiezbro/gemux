@@ -132,3 +132,41 @@ it('discovers the managed service from an external CLI only for the matching con
   await writeFile(other, '', { mode: 0o600 })
   expect((await previewHostChange({ ...external, envFile: other }, request)).diff.join(' ')).toContain('/npm/dist/index.js')
 })
+
+it('allows a portable OMP predecessor only for matching service history and an intact registration', async () => {
+  const { select, first, second, options, home, root } = await fixture('linux')
+  const managed = options(first)
+  const sourceCli = join(home, 'portable/dist/cli.js')
+  const request = { host: 'omp', agent: 'omp', action: 'install' } as const
+  const path = join(home, '.omp/agent/extensions/gemux.ts')
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+  const expected = 'import install from ' + JSON.stringify(join(home, 'portable/examples/omp/gemux.js')) +
+    '\nexport default omp => install(omp, ' + JSON.stringify({
+      agent: 'omp', configPath: managed.configPath, envFile: managed.envFile,
+    }) + ')\n'
+  await writeFile(path, expected, { mode: 0o600 })
+  await select(first)
+  const metadata = join(root, 'managed.json')
+  const base = JSON.parse(await readFile(metadata, 'utf8'))
+  const origin = { configPath: managed.configPath, envFile: managed.envFile, sourceCli }
+  for (const configs of [
+    { [second]: origin },
+    { [first]: { ...origin, sourceCli: join(home, 'unrelated/dist/cli.js') } },
+    { [first]: { ...origin, configPath: join(home, 'another.yaml') } },
+    { [first]: { ...origin, envFile: join(home, 'another.env') } },
+  ]) {
+    await writeFile(metadata, JSON.stringify({ ...base, configs }))
+    await expect(previewHostChange(managed, request)).rejects.toMatchObject({ code: 'CONFIG_CONFLICT' })
+  }
+  await writeFile(metadata, JSON.stringify({ ...base, history: [second, first],
+    releases: { [first]: base.releases[first] }, configs: { [second]: origin } }))
+  await expect(previewHostChange(managed, request)).rejects.toMatchObject({ code: 'CONFIG_CONFLICT' })
+  await writeFile(metadata, JSON.stringify({ ...base, configs: { [first]: origin } }))
+  const preview = await previewHostChange(managed, request)
+  expect(preview.needsMigration).toBe(true)
+  const edited = expected + '// custom\n'
+  await writeFile(path, edited)
+  await expect(applyHostChange(managed, { ...request, revision: preview.revision }))
+    .rejects.toMatchObject({ code: 'CONFIG_CONFLICT' })
+  expect(await readFile(path, 'utf8')).toBe(edited)
+})

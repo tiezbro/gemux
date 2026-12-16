@@ -1,5 +1,9 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import { problem } from '../config/schema.js'
+import type { IncomingMessage } from 'node:http'
+import { request } from 'node:https'
+import { privateOrigin, problem } from '../config/schema.js'
+import { copySealedConnector, type ConnectorRequest } from '../hosts/connector-claim.js'
+import { privateHosts } from '../hosts/host-pair.js'
 import type { Wake } from './dispatcher.js'
 import type { ResolvedWebPreferences } from './preferences.js'
 
@@ -42,8 +46,54 @@ export function validMac(expected: string, actual: unknown) {
 export interface BridgeClientOptions {
   /** Host-only secret. Keep it out of the browser process, page and MCP protocol. */
   token: string
-  /** The local end of the dedicated, authenticated SSH forward. */
+  /** A separate, explicitly opted-in Tailscale Serve endpoint. */
+  remote?: boolean
+  /** Required for remote clients. Persisted by the approved pairing flow. */
+  nodeId?: string
   url: string
+}
+
+type Send = (url: string, options: {
+  method?: 'POST'; headers: Record<string, string>; signal: AbortSignal; redirect: 'error'; body?: string
+}) => Promise<Pick<Response, 'ok' | 'headers' | 'text'>>
+
+// Resolve once for the whole challenge and reply. Dial the local Tailscale
+// client's IP directly, retaining the pinned name for TLS and Serve routing.
+async function privateTransport(origin: string, nodeId: string): Promise<Send> {
+  const hosts = (await privateHosts()).filter(host => host.origin === origin || host.nodeId === nodeId)
+  if (!hosts.length) throw problem('HOST_UNREACHABLE')
+  if (hosts.length !== 1 || hosts[0].origin !== origin || hosts[0].nodeId !== nodeId) throw problem('DEVICE_MISMATCH')
+  const { ip } = hosts[0]
+  return async (url, { method = 'GET', headers, body, signal }) => {
+    const { host, hostname, pathname } = new URL(url)
+    const res = await new Promise<IncomingMessage>((resolve, reject) => {
+      const req = request({
+        agent: false, hostname: ip, servername: hostname, rejectUnauthorized: true,
+        port: 8443, path: pathname, method, signal,
+        headers: { ...headers, host, ...(body && { 'content-length': Buffer.byteLength(body) }) },
+      }, resolve)
+      req.on('error', () => reject(problem('HOST_UNREACHABLE')))
+      req.end(body)
+    })
+    // A signed application refusal uses 403. Never follow a redirect.
+    if (res.statusCode !== 200 && res.statusCode !== 403) {
+      res.destroy()
+      throw problem('BRIDGE_AUTH')
+    }
+    const chunks: Buffer[] = []
+    let bytes = 0
+    for await (const chunk of res) {
+      bytes += chunk.length
+      if (bytes > (body ? 16 * 1024 * 1024 : 64)) throw problem('BRIDGE_AUTH')
+      chunks.push(chunk)
+    }
+    if (!res.complete) throw problem('HOST_UNREACHABLE')
+    const fields = new Headers()
+    for (const [key, value] of Object.entries(res.headers)) {
+      if (key.startsWith('x-gemux-') && typeof value === 'string') fields.set(key, value)
+    }
+    return { ok: res.statusCode === 200, headers: fields, text: async () => Buffer.concat(chunks).toString('utf8') }
+  }
 }
 
 /** One instance per trusted browser host. Never expose this object to page code. */
@@ -51,19 +101,42 @@ export class BridgeClient {
   readonly #channel = nonce()
   readonly #key: string
   readonly #url: string
+  readonly #peer?: { origin: string; nodeId: string }
+  #route?: { until: number; send: Promise<Send> }
 
-  constructor({ token, url }: BridgeClientOptions) {
+  constructor({ token, url, remote, nodeId }: BridgeClientOptions) {
     validateKey(token)
-    if (!/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/?$/.test(url) || !URL.canParse(url)) {
+    if (remote ? !privateOrigin.safeParse(url).success : !/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/?$/.test(url) || !URL.canParse(url)) {
       throw problem('INVALID_BRIDGE_URL')
+    }
+    if (remote) {
+      if (typeof nodeId !== 'string' || !/^[a-f0-9]{64}$/.test(nodeId)) throw problem('DEVICE_MISMATCH')
+      this.#peer = { origin: url, nodeId }
     }
     this.#url = new URL('/bridge', url).href
     this.#key = token
   }
 
   async #rpc<T>(op: string, job?: BridgeJob, extra?: object): Promise<T> {
+    if (!this.#peer) return this.#exchange<T>(fetch, op, job, extra)
+    // Coalesce status checks for concurrent pages. A failed exchange forces
+    // fresh discovery on the next operation, never a replay of this one.
+    const now = performance.now()
+    if (!this.#route || now >= this.#route.until) {
+      this.#route = { until: now + 5000, send: privateTransport(this.#peer.origin, this.#peer.nodeId) }
+    }
+    const route = this.#route
+    try {
+      return await this.#exchange<T>(await route.send, op, job, extra)
+    } catch (error) {
+      if (route === this.#route) this.#route = undefined
+      throw error
+    }
+  }
+
+  async #exchange<T>(send: Send, op: string, job?: BridgeJob, extra?: object): Promise<T> {
     const clientNonce = nonce()
-    const challenge = await fetch(this.#url, {
+    const challenge = await send(this.#url, {
       headers: { 'x-gemux-client': clientNonce, 'x-gemux-auth': sign(this.#key, 'hello', clientNonce) },
       redirect: 'error', signal: AbortSignal.timeout(10_000),
     })
@@ -82,7 +155,7 @@ export class BridgeClient {
     const body = JSON.stringify({
       op, channel: this.#channel, stage_id: job?.stage_id, binding_id: job?.binding_id, ...extra,
     })
-    const response = await fetch(this.#url, {
+    const response = await send(this.#url, {
       method: 'POST', redirect: 'error', body, headers: {
         'content-type': 'application/json', 'x-gemux-nonce': ticket,
         'x-gemux-auth': sign(this.#key, 'request:' + ticket, body),
@@ -96,6 +169,32 @@ export class BridgeClient {
     const reply = JSON.parse(raw)
     if (!response.ok || reply.code) throw problem(reply.code ?? 'BRIDGE_ERROR')
     return reply.value
+  }
+
+  #request?: ConnectorRequest
+
+  async requestConnector() {
+    if (!this.#peer) throw problem('FORBIDDEN')
+    const result = await this.#rpc<ConnectorRequest>('connector-request')
+    if (!result || typeof result.id !== 'string' || !/^[a-f0-9]{24}$/.test(result.id) ||
+        typeof result.device !== 'string' || !/^[a-f0-9]{16}$/.test(result.device) ||
+        !Number.isSafeInteger(result.until)) throw problem('INVALID_CONNECTOR')
+    this.#request = { id: result.id, device: result.device, until: result.until }
+    return { ...this.#request }
+  }
+
+  async copyConnector() {
+    const claim = this.#request
+    if (!this.#peer || !claim || claim.until <= Date.now()) throw problem('CONNECTOR_EXPIRED')
+    this.#request = undefined
+    const data = await this.#rpc<string | null>('connector-claim',undefined,{id:claim.id})
+    if (claim.until <= Date.now()) throw problem('CONNECTOR_EXPIRED')
+    if (data === null) {
+      this.#request = claim
+      return false
+    }
+    await copySealedConnector(data,this.#key,this.#channel,claim.id)
+    return true
   }
 
   /** Poll even during model generation to maintain exclusive host ownership. */

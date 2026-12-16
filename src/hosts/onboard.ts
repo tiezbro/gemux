@@ -1,6 +1,6 @@
-import { realpath } from 'node:fs/promises'
+import { access, constants, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { parse, stringify } from 'smol-toml'
@@ -37,6 +37,8 @@ export interface HostRequest {
 }
 export interface HostState {
   host: HostName
+  /** Executable found in the service's search path. No claim about a live client or its adapter. */
+  detected?: boolean
   path: string
   hookPath?: string
   status: 'absent' | 'managed' | 'conflict' | 'invalid'
@@ -250,15 +252,45 @@ async function hermesEnabled(home: string) {
   }
 }
 
-export async function discoverHosts(input: HostOptions): Promise<HostState[]> {
+async function detectClient(host: HostName, directories: Set<string>) {
+  if (process.platform !== 'darwin' && process.platform !== 'linux') return
+  const names = host === 'antigravity' ? ['agy', 'antigravity'] : [host]
+  let uncertain = false
+  for (const directory of directories) {
+    for (const name of names) {
+      const file = join(directory, name)
+      try {
+        const info = await stat(file)
+        if (!info.isFile() || !(info.mode & 0o111)) continue
+        await access(file, constants.X_OK)
+        return true
+      } catch (error) {
+        const { code } = error as NodeJS.ErrnoException
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') uncertain = true
+      }
+    }
+  }
+  return uncertain ? undefined : false
+}
+
+export async function discoverHosts(input: HostOptions, searchPath?: readonly string[]): Promise<HostState[]> {
+  // Login services may have a minimal PATH. Check only named files, never
+  // invoke a discovered program or return its location to the caller.
+  const userHome = input.home ?? homedir()
+  const paths = searchPath ?? [
+    ...(process.env.PATH ?? '').split(delimiter), '/usr/local/bin', '/usr/bin', '/opt/homebrew/bin',
+  ]
+  const userBins = ['bin', '.local/bin', '.bun/bin', '.npm-global/bin', '.local/share/pnpm', 'Library/pnpm']
+  const directories = new Set([...paths, ...userBins.map(bin => join(userHome, bin))].filter(isAbsolute))
   return Promise.all(hostNames.map(async (host): Promise<HostState> => {
+    const detected = await detectClient(host, directories)
     try {
       const { home, path, hookPath, options, before } = await locate(input, host)
       const { status, agent, needsMigration } = inspect(options, host, before)
-      return { host, path, hookPath, status, agent, needsMigration, backups: await listHostBackups(home, host),
+      return { host, detected, path, hookPath, status, agent, needsMigration, backups: await listHostBackups(home, host),
         ...(host === 'hermes' && { pluginEnabled: await hermesEnabled(home) }) }
     } catch {
-      return { host, path: join(input.home ?? homedir(), locations[host]), status: 'invalid', backups: [] }
+      return { host, detected, path: join(userHome, locations[host]), status: 'invalid', backups: [] }
     }
   }))
 }

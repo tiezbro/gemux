@@ -25,6 +25,9 @@ const names = z.array(name).refine(unique)
 const port = z.int().min(1).max(65535)
 const token = z.string().min(32).max(4096).regex(/^[\x21-\x7e]+$/).refine(t => !t.includes('${'))
 const origin = z.httpUrl().refine(url => URL.canParse(url) && new URL(url).origin === url && !url.includes('*'))
+// Keep the Serve ingress distinct from the Internet-facing Funnel listener.
+export const privateOrigin = origin.refine(value => value.length <= 266 &&
+  /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2,}ts\.net:8443$/.test(value))
 export const appMention = z.string().max(65).regex(/^@[A-Za-z0-9_.-]+(?: [A-Za-z0-9_.-]+)*$/)
 
 function privateSubnet(bind: string, subnet: string) {
@@ -230,7 +233,7 @@ export const configSchema = z.strictObject({
   server,
   console: consoleConfig.optional(),
   bridge: z.strictObject({
-    port, public_origin: origin.refine(site => site.startsWith('https://')).optional(),
+    port, private_origin: privateOrigin.optional(), public_origin: origin.refine(site => site.startsWith('https://')).optional(),
   }).optional(),
   upstream_agents: z.array(agent),
   // Keys are opaque route identities, never client-supplied session names.
@@ -241,6 +244,8 @@ export const configSchema = z.strictObject({
   egolite: egolite.prefault({}),
   discovery: discovery.prefault({}),
 })
+  .refine(c => !c.bridge?.private_origin || (![c.bridge.port, c.server.public_port, c.console?.port, c.console?.tls_port].includes(8792)
+    && c.bridge.private_origin !== c.bridge.public_origin && c.bridge.private_origin !== c.tunnel.public_url))
   .refine(c => !c.bridge || ![c.server.public_port, c.server.control_port].includes(c.bridge.port))
   .refine(c => !c.console || ![c.console.port, c.console.tls_port].includes(c.server.public_port))
   .refine(c => unique(c.upstream_agents.map(a => a.id)))

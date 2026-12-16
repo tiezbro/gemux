@@ -9,6 +9,8 @@ import { Engine, type JobData, type TurnData } from './core/engine.js'
 import { listenMcp } from './mcp/server.js'
 import { Store } from './store/repositories.js'
 import { HostBridge, type HostBridgeOptions } from './browser/bridge.js'
+import { HostPairs } from './browser/host-pairs.js'
+import { tailscaleStatus } from './hosts/tailscale.js'
 import { configuredBridge } from './hosts/bridge-key.js'
 import { startConsole, type WebConsole } from './control-web/index.js'
 import { TunnelHealth } from './control/tunnel-health.js'
@@ -104,7 +106,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       .includes(opts.token)) throw problem('INVALID_BRIDGE_TOKEN')
     let dispatcher = options.dispatcher
     if (opts) {
-      bridge = new HostBridge({ ...opts, pages: store.pages })
+      bridge = new HostBridge({ ...opts, pages: store.pages, pairs: await HostPairs.open(stateDir) })
       dispatcher = bridge
     }
     if (web || launch === 'start') {
@@ -116,7 +118,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     engine = new Engine({ config, store, dispatcher, capacity, protected_paths })
     config.watch()
     if (!testLoopback) webConsole = await startConsole({
-      stateDir, config, engine, store, tunnel: tunnelHealth, autostart: options.autostart, onboarding: options.onboarding,
+      stateDir, config, engine, store, bridge, network: () => tailscaleStatus({mcpPort: server.public_port}),
+      tunnel: tunnelHealth, autostart: options.autostart, onboarding: options.onboarding,
       runtime: () => ({
         executor: bridge ? bridge.connected : !!dispatcher, blockReason: bridge?.blockReason,
         web: bridge ? bridge.connected : !!pages, concurrency: dispatcher?.capacity,
@@ -125,7 +128,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       }),
     })
     listeners = await listenMcp({
-      config: () => config.current, host: engine, resolveHost, testLoopback, tunnel: tunnelHealth,
+      stateDir, config: () => config.current, host: engine, resolveHost, testLoopback, tunnel: tunnelHealth,
       lifecycle: engine.setArchived.bind(engine),
       resolveExecutor: dispatcher?.resolveExecutor?.bind(dispatcher),
       console: webConsole, nativeCall: dispatcher?.nativeCall && !web?.source ? engine.nativeSouth.bind(engine) : undefined,

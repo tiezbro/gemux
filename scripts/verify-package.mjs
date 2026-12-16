@@ -39,7 +39,7 @@ try {
     assert(readFileSync(served).equals(readFileSync(source)), 'Unexpected web asset: ' + name)
     if (name.endsWith('.js')) run(process.execPath, ['--check', served])
   }
-  for (const file of ['ego-host.mjs', 'ego-worker.mjs', 'user-service.mjs']) {
+  for (const file of ['ego-host.mjs', 'ego-worker.mjs', 'user-service.mjs', 'host-service.mjs', 'host-pair.mjs', 'host-connector.mjs']) {
     run(process.execPath, ['--check', join(installed, 'scripts', file)])
   }
   for (const file of ['omp/gemux.js', 'hermes/__init__.py', 'hermes/plugin.yaml', 'hermes/north.mjs']) {
@@ -50,6 +50,12 @@ try {
   const gemux = join(prefix, 'node_modules', '.bin', 'gemux')
   assert.equal(run(gemux, ['--version']).trim(), project.version)
   assert.match(run(gemux, ['--help']), /--self-test/)
+  for (const option of ['--setup', '--network-plan', '--network-apply', '--approve-setup']) {
+    assert(run(gemux, ['--help']).includes(option))
+  }
+  assert.match(run(process.execPath, [join(installed, 'scripts/host-connector.mjs'), '--help']), /--key/)
+  assert.match(run(process.execPath, [join(installed, 'scripts/ego-host.mjs'), '--help']), /--resume-pair/)
+  assert.match(run(process.execPath, [join(installed, 'scripts/host-service.mjs'), '--help']), /--remote/)
   const flags = isBuiltin('node:sqlite') ? [] : ['--experimental-sqlite']
   run(process.execPath, [...flags, '--input-type=module', '-e',
     "import assert from 'node:assert/strict';import { startDaemon, registerPi } from '@tiezbro/gemux';import pi from '@tiezbro/gemux/pi';" +

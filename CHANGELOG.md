@@ -1,5 +1,25 @@
 # gemux releases
 
+## v0.3.0 · 2026-12-16
+
+### 中文
+
+- 让 Agent 帮你配置一台或两台电脑。开发工作和文件保留在开发机，Ego Lite 可以继续使用另一台电脑上的 Gemini 登录状态。
+- 「连接」页现在展示完整委派路径。嗅探已安装的 Agent，查看哪一步需要处理，复制对应的安装或修复 Prompt。
+- gemux Host 提供 macOS 和 Linux 的独立下载，支持 Apple 芯片、Intel Mac 和 ARM64、x64 Linux。跨网使用 Tailscale 自动发现开发机，核对设备后配对。Funnel 可为 Gemini MCP 提供公开 HTTPS 地址，后台保持私有。
+- 首次登录确认浏览器后必须改密。已配对的电脑可在一分钟内获准领取一次 Gemini 关联地址。换机时，新设备激活后旧设备失效。
+- 继续之前的聊天时会核对已完成的授权操作。安装提示词会指导 Agent 在已有休眠插件中为 Gemini 添加例外。用只读委派检验结果是否回到原会话。
+
+### English
+
+- Give your agent one setup prompt for one or two computers. Keep files and tools on the development machine while Ego Lite uses the Gemini sign-in on your other computer.
+- Follow the delegation path in Connections. Detect installed agents and copy setup or repair instructions for the step that needs attention.
+- Download standalone Host for Apple silicon, Intel Macs, ARM64 Linux or x64 Linux. Discover the development machine over Tailscale and verify the pairing. Funnel can expose Gemini MCP over HTTPS while the console stays private.
+- Confirm your browser and set a password on first use. A paired computer can request a single transfer of the Gemini connector address within 60 seconds. Activating a replacement retires the previous device.
+- Resume conversations after completed Gemini approvals. The setup prompt asks the agent to keep Gemini awake in existing tab discard extensions. Verify delivery with a read-only task from the original session.
+
+[中文配置指南](https://github.com/tiezbro/gemux/blob/v0.3.0/README.zh-CN.md#setup) · [Setup guide](https://github.com/tiezbro/gemux/tree/v0.3.0#setup)
+
 ## v0.2.0 · 2026-12-15
 
 ### 中文

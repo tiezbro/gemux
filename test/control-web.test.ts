@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { request as tlsRequest } from 'node:https'
 import { once } from 'node:events'
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getRequestListener } from '@hono/node-server'
@@ -19,6 +19,7 @@ async function fixture(t: TestContext, stateDir = '') {
       .get('/private', c => c.json({ marker: 'only after login' }))
       .post('/change', async c => c.json(await c.req.json())),
   })
+  expect(shell.privatePort).toBeUndefined()
   const server = createServer(getRequestListener(shell.app.fetch, { overrideGlobalObjects: false }))
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -42,7 +43,7 @@ async function fixture(t: TestContext, stateDir = '') {
   return { origin, api, login, code, stateDir, signIn, close }
 }
 
-const initial = { username: 'admin', password: '123456' }
+const initial = { username: 'admin', password: '888888' }
 const change = { action: 'change-password', newPassword: 'a reasonable first passphrase' }
 async function authorization(response: Response) {
   expect(response.status).toBe(200)
@@ -53,6 +54,7 @@ async function authorization(response: Response) {
 
 it('limits the default admin credential to first setup in the specific browser approved by the owner', async t => {
   const { signIn, code, api, login } = await fixture(t)
+  expect((await signIn({ ...initial, password: '123456' })).status).toBe(401)
   const one = await authorization(await signIn(initial))
   const other = await authorization(await signIn(initial))
   const read = (headers: object) => fetch(api + '/private', { headers: { ...headers } })
@@ -61,7 +63,7 @@ it('limits the default admin credential to first setup in the specific browser a
   expect((await read(one.headers)).status).toBe(401)
   expect((await signIn(change, one.headers)).status).toBe(409)
   const approval = { action: 'approve-setup', setupId: one.state.setupId, code }
-  expect((await signIn({ ...approval, code: '123456' })).status).toBe(403)
+  expect((await signIn({ ...approval, code: initial.password })).status).toBe(403)
   expect((await signIn(approval)).status).toBe(200)
   const info = await (await fetch(api + '/session', { headers: one.headers })).json()
   expect(info.mustChangePassword).toBe(true)
@@ -69,7 +71,7 @@ it('limits the default admin credential to first setup in the specific browser a
   expect((await read(one.headers)).status).toBe(401)
   expect((await signIn(change, other.headers)).status).toBe(409)
   expect((await signIn(change, { cookie: one.headers.cookie })).status).toBe(403)
-  expect((await signIn({ ...change, newPassword: '123456' }, one.headers)).status).toBe(400)
+  expect((await signIn({ ...change, newPassword: initial.password }, one.headers)).status).toBe(400)
   const full = await authorization(await signIn(change, one.headers))
   expect(full.state.authenticated).toBe(true)
   expect(full.headers.cookie).not.toBe(one.headers.cookie)
@@ -124,7 +126,7 @@ it('rotates admin access, keeps the current browser, invalidates all old cookies
   expect((await read(fresh.headers.cookie)).status).toBe(200)
   await f.close()
   const restarted = await fixture(t, f.stateDir)
-  for (const password of ['123456', f.code, valid.password, restarted.code]) {
+  for (const password of [initial.password, f.code, valid.password, restarted.code]) {
     expect((await restarted.signIn({ username: 'admin', password })).status).toBe(401)
   }
   const back = await authorization(await restarted.signIn({ ...initial, password: update.newPassword }))
@@ -216,6 +218,114 @@ it('requires dedicated TLS credentials when the LAN is enabled', async t => {
   t.onTestFinished(() => rm(stateDir, { recursive: true, force: true }))
   const lan = { bind: '127.0.0.1', subnet: '127.0.0.0/8', port: 0, tls_port: 0 }
   await expect(openConsole({ stateDir, status: () => ({}), api: new Hono(), lan })).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+const serveHost = 'dev.test-only.ts.net:8443'
+const serveUser = 'tailscale-user-login'
+async function privateFixture(t: TestContext) {
+  const stateDir = await mkdtemp(join(tmpdir(), 'gemux-serve-'))
+  t.onTestFinished(() => rm(stateDir, { recursive: true, force: true }))
+  const origin = 'https://' + serveHost
+  const calls: string[] = []
+  const web = await openConsole({
+    stateDir, status: () => ({ running: true }),
+    api: new Hono().get('/private', c => c.json({ ok: true })).post('/change', c => c.json({ changed: true })),
+    privateGateway: {
+      port: 0, origin, async host(req, res, identity) {
+        calls.push([req.method, req.url, identity].join(' '))
+        res.end('host')
+      },
+    },
+  })
+  t.onTestFinished(() => web.close())
+  expect(web.privatePort).toBeGreaterThan(0)
+  const code = (await readFile(join(stateDir, 'console-login'), 'utf8')).trim()
+  const request = (path: string, headers: Record<string, string[] | string | undefined> = {}, body?: object) =>
+    new Promise<Response>((resolve, reject) => {
+      const requestHeaders: Record<string, string[] | string | undefined> = {
+        host: serveHost, [serveUser]: 'alice@example.test', 'content-type': 'application/json',
+        'x-forwarded-for': '100.64.0.8', 'x-forwarded-proto': 'https', 'x-forwarded-host': serveHost, ...headers,
+      }
+      for (const name in requestHeaders) if (requestHeaders[name] === undefined) delete requestHeaders[name]
+      const req = httpRequest({
+        hostname: '127.0.0.1', port: web.privatePort, path, method: body ? 'POST' : 'GET',
+        headers: requestHeaders,
+      }, res => {
+        let value = ''
+        res.setEncoding('utf8')
+        res.on('data', chunk => { value += chunk })
+        res.on('end', () => resolve(new Response(value || null, {
+          status: res.statusCode, headers: { 'set-cookie': res.headers['set-cookie']?.[0] ?? '' },
+        })))
+      })
+      req.on('error', reject)
+      req.end(body && JSON.stringify(body))
+    })
+  return { request, origin, code, calls }
+}
+
+it('keeps Serve sessions bound to the private origin, authenticated user and sending device', async t => {
+  const { request, origin, code } = await privateFixture(t)
+  const login = '/console-api/login'
+  const data = '/console-api/private'
+  expect((await request('/?page=connect')).status).toBe(200)
+  expect((await request(data)).status).toBe(401)
+  const pending = await authorization(await request(login, { origin }, initial))
+  expect(pending.state).toMatchObject({ mustChangePassword: true, authenticated: false })
+  expect((await request(login, { origin }, { action: 'approve-setup', code, setupId: pending.state.setupId })).status).toBe(403)
+  const owner = await authorization(await request(login, { origin }, { ...initial, password: code }))
+  const changed = await request(login, { origin, ...owner.headers }, change)
+  expect(changed.headers.get('set-cookie')).toMatch(/^__Host-gemux=.*Secure/)
+  const { state, headers } = await authorization(changed)
+  expect(state.authenticated).toBe(true)
+  expect(state.localCopy).toBeUndefined()
+  expect((await request(data, headers)).status).toBe(200)
+  expect((await request(data, { ...headers, [serveUser]: 'bob@example.test' })).status).toBe(401)
+  expect((await request(data, { ...headers, 'x-forwarded-for': '100.64.0.9' })).status).toBe(401)
+  expect((await request('/console-api/change', headers, {})).status).toBe(403)
+  expect((await request('/console-api/change', { cookie: headers.cookie, origin }, {})).status).toBe(403)
+  expect((await request('/console-api/change', { ...headers, origin }, {})).status).toBe(200)
+  for (const path of ['/console-api/connector/copy', '/console-api/tasks/task/cancel', '/upstream/mcp', '/api/health', '/mcp/demo']) {
+    expect((await request(path, { ...headers, origin }, {})).status).toBe(404)
+  }
+})
+
+it('dispatches only the four non-browser Host operations from an identified Serve request', async t => {
+  const { request, calls, origin } = await privateFixture(t)
+  for (const path of ['/host/discover', '/bridge']) expect((await request(path)).status).toBe(200)
+  for (const path of ['/host/pair', '/bridge']) expect((await request(path, {}, {})).status).toBe(200)
+  for (const path of ['/host/pair', '/host/discover?x=1', '/host/%64iscover', '/bridge/', '/host/../bridge', '/host/']) {
+    expect((await request(path)).status).toBe(404)
+  }
+  expect((await request('/host/discover', {}, {})).status).toBe(404)
+  for (const headers of [
+    { [serveUser]: undefined }, { [serveUser]: '' }, { [serveUser]: ['a', 'b'] }, { [serveUser]: 'a,b' },
+    { host: 'unrelated.ts.net:8443' }, { 'x-forwarded-proto': 'http' }, { 'x-forwarded-for': '100.64.0.8, 100.64.0.9' },
+    { 'x-forwarded-host': 'other.test' }, { 'x-real-ip': '127.0.0.1' }, { forwarded: 'bogus' },
+  ]) {
+    expect((await request('/', headers)).status).toBe(403)
+    expect((await request('/bridge', headers)).status).toBe(403)
+  }
+  expect((await request('/host/pair', { origin }, {})).status).toBe(403)
+  expect((await request('/bridge', { origin })).status).toBe(403)
+  expect((await request('/console-api/session', { origin: 'https://dev.test-only.ts.net' })).status).toBe(403)
+  expect(calls).toEqual([
+    'GET /host/discover alice@example.test', 'GET /bridge alice@example.test',
+    'POST /host/pair alice@example.test', 'POST /bridge alice@example.test',
+  ])
+})
+
+it('only accepts a canonical private Tailscale HTTPS origin on 8443', async t => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'gemux-serve-origin-'))
+  t.onTestFinished(() => rm(stateDir, { recursive: true, force: true }))
+  for (const origin of [
+    'https://example.test:8443', 'http://' + serveHost, 'https://user@' + serveHost,
+    'https://dev.test-only.ts.net', 'https://' + serveHost + '/path', 'https://*.ts.net:8443', 'https://dev.ts.net:8443',
+  ]) {
+    await expect(openConsole({
+      stateDir, status: () => ({}), api: new Hono(), privateGateway: { origin, port: 0 },
+    })).rejects.toMatchObject({ code: 'INVALID_PRIVATE_GATEWAY' })
+  }
 })
 
 async function freePort() {
@@ -450,4 +560,18 @@ it('keeps the combined north listener separate from both MCP credential domains 
   for (const header of ['x-forwarded-for', 'cf-connecting-ip', 'x-real-ip', 'forwarded', 'x-proxyuser-ip']) {
     expect((await fetch(origin + '/console-api/session', { headers: { cookie, [header]: '' } })).status).toBe(403)
   }
+})
+
+it('lets the developer machine approve only the selected first-login browser without sharing its owner secret', async t => {
+  const { approveSetup } = await import('../src/control-web/credentials.js')
+  const { origin, stateDir, signIn, api } = await fixture(t)
+  const one = await authorization(await signIn(initial))
+  const other = await authorization(await signIn(initial))
+  const port = Number(new URL(origin).port)
+  await expect(approveSetup(stateDir, 'invalid', port)).rejects.toThrow()
+  await approveSetup(stateDir, one.state.setupId, port)
+  expect((await signIn(change, other.headers)).status).toBe(409)
+  expect((await fetch(api + '/private', { headers: one.headers })).status).toBe(401)
+  expect((await signIn(change, one.headers)).status).toBe(200)
+  await expect(approveSetup(stateDir, other.state.setupId, port)).rejects.toThrow()
 })
