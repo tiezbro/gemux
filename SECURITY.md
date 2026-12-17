@@ -16,6 +16,8 @@ The browser bridge listens on loopback. Keep its key separate from the public co
 
 ## Handling sensitive data
 
+An authenticated console user can request the full MCP link from the current browser. Keep the console private, disable clipboard history and synchronization before copying, and clear the clipboard after linking. A newly paired remote Host cannot claim work until its Google account has been bound.
+
 Use only generated secrets in local configuration. Never publish credentials, MCP endpoint URLs containing secrets, snapshots, databases, receipts or raw process output. File backups can contain the original unredacted bytes. Do not keep a working tree with sensitive content in a publicly synchronized directory. When a credential is exposed, revoke it and review the corresponding activity.
 
 ## Reporting

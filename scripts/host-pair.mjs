@@ -65,7 +65,7 @@ async function discover({hosts=localHosts, request:send=request, signal}={}, sel
       const timeout=AbortSignal.timeout(2000)
       const result=await send(peer,'/host/discover',undefined,signal?AbortSignal.any([signal,timeout]):timeout)
         .catch(()=>null)
-      if(result?.service==='gemux' && result.protocol===1) matches.push(peer)
+      if(result?.service==='gemux' && result.protocol===1) matches.push({...peer,deferredAccount:result.deferredAccount===true})
     }))
   }
   return matches.sort((a,b)=>a.origin.localeCompare(b.origin))
@@ -103,9 +103,33 @@ export async function readRemote(key,remote) {
   await privateDirectory(key)
   const data=await readRecord(key)
   const {token,origin,account,nodeId}=data
-  if(!hex(token) || !hex(account) || !hex(nodeId) || !validOrigin(origin) ||
+  if(!hex(token) || (account!==null && !hex(account)) || !hex(nodeId) || !validOrigin(origin) ||
       (remote!=='auto' && remote!==origin) || tag(data)!==data.tag) throw failure('DEVICE_MISMATCH')
+  if(account===null) {
+    const pin=await readRecord(key+'.account').catch(e=>{if(e.code!=='ENOENT') throw e})
+    if(pin!==undefined) {
+      if(!hex(pin?.account) || pin.tag!==tag(data,['bind-account',pin.account])) throw failure('DEVICE_MISMATCH')
+      return {token,origin,account:pin.account,nodeId}
+    }
+  }
   return {token,origin,account,nodeId}
+}
+
+// Publish the server-confirmed pin without rewriting the pairing credential.
+// Interrupted activation can repeat an identical bind but can never change it.
+export async function saveRemoteAccount(key,device,account) {
+  if(device.account!==null || !hex(account)) throw failure('DEVICE_MISMATCH')
+  const current=await readRemote(key,device.origin)
+  if(current.token!==device.token || current.nodeId!==device.nodeId) throw failure('DEVICE_MISMATCH')
+  const temp=key+'.'+randomUUID()
+  const pin={account,tag:tag(device,['bind-account',account])}
+  await writeFile(temp,JSON.stringify(pin),{flag:'wx',mode:0o600,flush:true})
+  try { await link(temp,key+'.account') }
+  catch(e) {if(e.code!=='EEXIST') throw e}
+  finally {await unlink(temp)}
+  await syncFolder(key)
+  const saved=await readRemote(key,device.origin)
+  if(saved.token!==device.token || saved.account!==account) throw failure('DEVICE_MISMATCH')
 }
 
 // The private marker authorizes a time-limited activation retry, never an
@@ -154,6 +178,7 @@ async function exchange(peer,body,signal,io) {
       if(res.state!=='paired') throw failure('PAIRING_REFUSED')
       return
     }
+    if(body.account===null && res.state==='account-required') throw failure('ACCOUNT_REQUIRED')
     if(res.state==='approved') return
     if(res.state!=='pending') throw failure('PAIRING_REFUSED')
     if(!waiting) io.event({event:'waiting-approval',id,console:peer.origin+'/?page=connect'})
@@ -185,8 +210,8 @@ export async function resumePair({remote,key,event,signal},io={}) {
   event({event:'device-paired',id:fingerprint(token)})
 }
 
-export async function pairRemote({remote,key,account,event,signal},io={}) {
-  if(!hex(account)) throw failure('PAGE_LOGIN')
+export async function pairRemote({remote,key,account,event,signal,verifyAccount},io={}) {
+  if(!hex(account) && !(account===null && typeof verifyAccount==='function')) throw failure('PAGE_LOGIN')
   await privateDirectory(key)
   for (const suffix of ['', '.account', '.pages', '.pending']) {
     const exists=await lstat(key+suffix).catch(e=>{if(e.code!=='ENOENT') throw e})
@@ -199,12 +224,28 @@ export async function pairRemote({remote,key,account,event,signal},io={}) {
   const token=randomBytes(32).toString('hex')
   const name=hostname().replace(/[^a-zA-Z0-9_.-]/g,'-').slice(0,63) || 'browser'
   const {version}=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8'))
-  const stop=AbortSignal.timeout(ttl)
-  try {
-    await exchange(peer,{token,account,name,version},signal?AbortSignal.any([signal,stop]):stop,{...io,event})
-  } catch(e) {
-    if(stop.aborted) throw failure('PAIRING_TIMEOUT')
-    throw e
+  const offer=async()=>{
+    const stop=AbortSignal.timeout(ttl)
+    try {
+      await exchange(peer,{token,account,name,version},signal?AbortSignal.any([signal,stop]):stop,{...io,event})
+    } catch(e) {
+      if(stop.aborted) throw failure('PAIRING_TIMEOUT')
+      throw e
+    }
+  }
+  // A legacy server or a replacement of an already bound device needs
+  // a verified account before approval. Never fall back on transport errors.
+  const verify=async()=>{
+    const pin=await verifyAccount()
+    if(!hex(pin)) throw failure('PAGE_LOGIN')
+    return pin
+  }
+  if(account===null && !peer.deferredAccount) account=await verify()
+  try {await offer()}
+  catch(e) {
+    if(account!==null || e.code!=='ACCOUNT_REQUIRED') throw e
+    account=await verify()
+    await offer()
   }
   await publish(key,{origin:peer.origin,nodeId:peer.nodeId,token,account},name,version)
   event({event:'activating',id:fingerprint(token),hint:'如果应答中断，请以 --resume-pair --remote auto --key 原文件 继续配对。'})

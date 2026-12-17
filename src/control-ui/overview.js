@@ -28,7 +28,10 @@ function summary(u) {
   const d = u.data
   const active = d?.active ?? p.active
   const connected = d?.executor ?? p.connected
-  const headline = active > 0 ? [el('strong', {}, active), ' 项任务执行中']
+  const handback = d ? d.connections?.host?.waitingForHandback : p.waitingForHandback
+  const headline = handback ? 'Host 在线 · 用户接管，网页任务已暂停'
+    : !connected && d?.connections?.host?.online ? 'Host 在线 · 网页执行器待就绪'
+    : active > 0 ? [el('strong', {}, active), ' 项任务执行中']
     : connected == null ? '执行状态未知' : !connected ? '执行器未连接' : '暂无执行中的任务'
   return el('section', { class: 'card hero' },
     div('hero-content', div('row', star(), el('strong', {}, 'Gemini'),
@@ -325,7 +328,7 @@ function dashboard(u) {
   const attention = u.data.tasks.filter(actionNeeded)
   const more = () => u.dialog('更多操作', [
     drill('外观', '仅切换当前页面显示', u.dark ? '深色' : '浅色', () => { u.close(); u.toggleTheme() }, symbol(u.dark ? 'sun' : 'moon')),
-    drill('首次设置', '核对四步接入流程', '打开', () => setup(u), symbol('wand', 'violet')),
+    drill('手动配置', '核对四步接入流程', '打开', () => setup(u), symbol('wand', 'violet')),
     drill('检查连接', '查看本机与通道状态', '检查', () => diagnose(u), symbol('plug', 'cyan')),
   ])
   const title = split ? div('row', round('返回概览', () => u.choose(null), 'left'),

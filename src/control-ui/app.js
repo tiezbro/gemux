@@ -1,7 +1,7 @@
 import { el, div, span, button, round, note, icon, info } from './ui.js'
 import { settings, configPreview, edit, getValue } from './settings.js'
 import { overview, matchingTasks } from './overview.js'
-import { connections, readClients, setup, focusSetup } from './connections.js'
+import { connections, readClients, focusSetup } from './connections.js'
 
 const root = document.querySelector('#root')
 const logo = root.querySelector('.brand img')
@@ -28,6 +28,7 @@ let sessionVersion = 0
 let noticeTimer
 let approvalTimer
 let focusBeforeDialog
+let dialogRefresh, dialogTimer
 let dialogParent
 let quickTheme
 let previousAttention = new Set()
@@ -115,6 +116,12 @@ function dialog(title, content, actions = [], options = {}) {
   toast.hidden = true
   if (!sheet.open) focusBeforeDialog = document.activeElement
   dialogParent = options.parent
+  dialogRefresh = options.refresh
+  clearInterval(dialogTimer)
+  if (options.tick) {
+    options.tick()
+    dialogTimer = setInterval(options.tick, 1000)
+  }
   sheet.className = options.wide ? 'wide' : ''
   const heading = el('h2', { id: 'sheet-title' }, title)
   sheet.replaceChildren(div('between modal-head', heading, round('关闭', dismiss, 'close')),
@@ -125,11 +132,27 @@ function dialog(title, content, actions = [], options = {}) {
   const focus = sheet.querySelector('[autofocus]') || sheet.querySelector('button')
   focus?.focus()
 }
+// Only explicitly opted-in status views follow the regular overview poll.
+// Leave confirmation buttons and input/clipboard interactions in place.
+function refreshStatusDialog() {
+  if (!dialogRefresh || u.busy || !sheet.open || !u.session.authenticated) return
+  const selection = window.getSelection()
+  if (selection && !selection.isCollapsed && sheet.contains(selection.anchorNode)) return
+  const scroll = sheet.querySelector('.modal-body').scrollTop
+  const key = el => el.dataset.focusKey || el.getAttribute('aria-label') || el.textContent
+  const focused = key(document.activeElement)
+  dialogRefresh()
+  const target = [...sheet.querySelectorAll('button:enabled')].find(el => key(el) === focused)
+  target?.focus({preventScroll:true})
+  sheet.querySelector('.modal-body').scrollTop = scroll
+}
 function dismiss() {
   if (!u.busy) (dialogParent || close)()
 }
 function close() {
   if (sheet.open) {
+    clearInterval(dialogTimer)
+    dialogRefresh = null
     sheet.close()
     sheet.replaceChildren()
     dialogParent = null
@@ -494,7 +517,7 @@ function render() {
               u.session.authenticated ? () => load(true) : login, null, 'btn main'))),
     el('footer', {}, span('row', icon('screen', 15), dataReady ? '已登录' : '只读状态',
       u.lastUpdated ? ' · ' + new Date(u.lastUpdated).toLocaleTimeString('zh-CN', { hour12: false }) : ''),
-      div('row', dataReady && button('首次设置', () => setup(u), 'wand', 'link'),
+      div('row',
         button('刷新', () => run(() => load(true)), 'refresh', 'link'), button('帮助', () => help('使用帮助',
           '在上游 Agent 发起任务和处理交接。控制台仅用于观察委派、配置接入和排查问题。',
           [['概览', '按 / 搜索，方向键切换视图或任务'], ['连接', '核实宿主、执行通道和 HTTPS 入口'], ['设置', '预览修改、保存或恢复备份']]), 'help', 'link'))))
@@ -530,9 +553,12 @@ async function load(force = false) {
     if (session.authenticated) {
       const [data, cfg] = await Promise.all([request('overview'), request('config')])
       if (key !== epoch) return
-      if (u.page === 'connect' && (force || u.cfg?.revision !== cfg.revision && !u.edits.size && !sheet.open)) {
+      // Refresh before the server's 90-second discovery evidence expires.
+      const discoveryDue = !u.hostSnapshot || Date.now() - u.hostSnapshot.at >= 60_000
+      if (u.page === 'connect' && (force || discoveryDue || (u.cfg?.revision !== cfg.revision && !u.edits.size && !sheet.open))) {
         const result = await readClients(u).catch(() => null)
         if (result?.connections) data.connections = result.connections
+        if (result?.topology) data.topology = result.topology
         if (key !== epoch) return
       }
       u.data = data
@@ -541,7 +567,6 @@ async function load(force = false) {
         const url = new URL(location.href)
         url.searchParams.delete('setup')
         history.replaceState(null, '', url)
-        root.querySelector('.setup-indicators')?.remove()
       }
       if ((u.edits.size || sheet.open) && u.cfg) u.stale = cfg.revision !== u.cfg.revision
       else { u.cfg = cfg; u.stale = false }
@@ -559,6 +584,11 @@ async function load(force = false) {
     u.offline = false
     u.lastUpdated = Date.now()
     if (force || session.mustChangePassword || !sheet.open && !document.activeElement?.matches('input,select,textarea')) render()
+    else if (sheet.open && dialogRefresh) {
+      // Keep the connection card underneath the status sheet on the same snapshot.
+      if (u.page === 'connect') render()
+      refreshStatusDialog()
+    }
   } catch (error) {
     if (key !== epoch) return
     u.offline = true

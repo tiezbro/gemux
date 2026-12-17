@@ -108,7 +108,8 @@ it('uses the local bridge key only on the development machine and resumes a remo
   expect(remote).toContain('复跑')
   expect(remote).toContain('交还给 Agent')
   expect(remote).not.toContain('--resume-login')
-  expect(remote).toContain('"$HOME/.local/bin/gemux-host-connector"')
+  expect(remote).not.toContain('gemux-host-connector')
+  expect(remote).toContain('当前管理浏览器')
   expect(remote).not.toContain('bin/gemux-host-connector --key FILE')
   expect(remote).toContain('请求号')
   expect(local).not.toContain('gemux-host-connector')
@@ -142,4 +143,35 @@ it('guides the owner through step two and checks all Gemux operations before una
     expect(prompt.match(/始终允许/g)).toHaveLength(1)
   }
   expect(buildPrompt('network')).not.toContain('始终允许')
+})
+
+it('projects only known diagnostic fields and rechecks managed loaders after service install', () => {
+  const text = buildPrompt('network',{topology:{network:[{id:'route',status:'blocked',detail:'UNTRUSTED'}]}})
+  expect(text).toContain('双端通信')
+  expect(text).not.toContain('UNTRUSTED')
+  expect(buildPrompt('auto')).toMatch(/adapter=migrate.*revision.*reuse/)
+})
+
+it('pairs a fresh remote Host before Google setup and returns control after the separate permissions step', () => {
+  for (const key of ['auto','client']) {
+    const prompt = buildPrompt(key)
+    const order = ['首次远程配对', 'Google 登录', '复制 MCP 链接', '独立核对操作权限', '交还给 Agent', '自动绑定']
+      .map(label => prompt.indexOf(label))
+    expect(order.every(index => index >= 0)).toBe(true)
+    expect(order).toEqual([...order].sort((a,b)=>a-b))
+    expect(prompt).toContain('换机')
+    expect(prompt).toContain('仅交还一次')
+    expect(prompt).not.toContain('交还给 Agent」后复跑原命令')
+  }
+  expect(buildPrompt('local')).not.toContain('首次远程配对')
+})
+
+it('respects owner permission choices and separates permission evidence from successful tool calls', () => {
+  for (const key of ['auto','client','dev','local','browser','gemini','verify']) {
+    const prompt = buildPrompt(key, {primaryLinked:true})
+    expect(prompt).toContain('已确认则不重复')
+    expect(prompt).toContain('可保留逐次确认')
+    expect(prompt).toContain('不证明全部操作已获授权')
+    expect(prompt).not.toContain('无人值守必查')
+  }
 })

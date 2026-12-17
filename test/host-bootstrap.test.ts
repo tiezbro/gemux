@@ -28,13 +28,13 @@ async function folder(t:TestContext) {
 // Only the small DOM contract needed to inspect an empty Gemini home. No real
 // browser, network traffic, user session, credential or service manager.
 function fixture() {
-  const state={url:'about:blank',owners:['owner@example.test'],openedBy:'agent',draft:'',present:false,ownership:'agent'}
+  const state={url:'about:blank',owners:['owner@example.test'],hiddenOwner:false,openedBy:'agent',draft:'',present:false,ownership:'agent'}
   const dom=(innerText:string)=>({offsetWidth:5,offsetHeight:5,innerText,querySelectorAll:()=>[],getAttribute:()=>innerText})
   const page={
     label:'p1',url:()=>state.url,goto:vi.fn(async(url:string)=>{state.url=url}),waitForSelector:vi.fn(),
     evaluate:(fn:Function,args:object)=>runInNewContext('('+fn.toString()+')(args)',{
       args,crypto,TextEncoder,location:new URL(state.url),getComputedStyle:()=>({visibility:'visible'}),
-      document:{querySelectorAll:(s:string)=>s.includes('aria-label*="Google"')?state.owners.map(dom):
+      document:{querySelectorAll:(s:string)=>s.includes('aria-label*="Google"')?state.owners.map((id,i)=>({...dom(id),offsetWidth:state.hiddenOwner&&i===0?0:5})):
         s.includes('ql-editor')?[dom(state.draft)]:[]},
     }),
   }
@@ -279,7 +279,7 @@ it('resident Host waits for handback without claiming the space or polling the b
     await host.serve(bridge,port,new AbortController(),{},vi.fn())
     expect(process.exitCode).toBe(exit)
   } finally {process.exitCode=exit}
-  expect(bridge.blocked).toHaveBeenCalledWith('EGO_SPACE_NOT_OWNED')
+  expect(bridge.blocked).not.toHaveBeenCalled()
   expect(bridge.poll).not.toHaveBeenCalled()
   await expect(host.connectEgo(opts,launch,vi.fn())).rejects.toMatchObject({code:'EGO_SPACE_NOT_OWNED',phase:'handback'})
   expect(bind).toHaveBeenCalledOnce()
@@ -287,4 +287,189 @@ it('resident Host waits for handback without claiming the space or polling the b
   const resumed=await host.connectEgo(opts,launch,vi.fn())
   await resumed.poll(bridge)
   expect(bridge.poll).toHaveBeenCalledOnce()
+})
+
+it.each(['auto',undefined])('keeps non-claiming heartbeats during user control and re-verifies before resuming (remote %s)',async remote=>{
+  const {state,launch,bind}=fixture()
+  state.present=true
+  state.url=home
+  const stop=new AbortController()
+  const bridge={
+    blocked:vi.fn(async()=>{}),
+    heartbeat:vi.fn(async(_state:string)=>{}),
+    poll:vi.fn(async()=>{stop.abort();return null}),
+  }
+  // Take over after account verification, before the first claim.
+  const connect=async()=>{
+    const port=await host.connectEgo({name,account},launch,vi.fn())
+    if(bind.mock.calls.length===1) state.ownership='agentDelegatedToUser'
+    return port
+  }
+  const wait=vi.fn(async(ms:number)=>{
+    expect(ms).toBe(5000)
+    expect(bind).toHaveBeenCalledOnce()
+    expect(bridge.poll).not.toHaveBeenCalled()
+    expect(bridge.heartbeat).toHaveBeenLastCalledWith('handback',expect.any(Object))
+    if(wait.mock.calls.length===3) state.ownership='agent'
+    if(wait.mock.calls.length>3) stop.abort()
+  })
+  await host.serveNamed(bridge,stop,{remote},vi.fn(),connect,wait)
+  expect(bridge.heartbeat).toHaveBeenLastCalledWith('ready',expect.objectContaining({accountVerifiedAt:expect.any(Number)}))
+  expect(bridge.blocked).not.toHaveBeenCalled()
+  expect(bind).toHaveBeenCalledTimes(2)
+  expect(bridge.poll).toHaveBeenCalledExactlyOnceWith(7)
+})
+
+it.each([
+  ['PAGE_LOGIN','login'], ['PAGE_CAPTCHA','captcha'], ['PAGE_UNUSUAL_TRAFFIC','unusual_traffic'],
+  ['EGO_UNAVAILABLE','unavailable'], ['PAGE_MISMATCH','account_mismatch'],
+])('keeps independent heartbeats during %s and never claims until verified',async (code,expected)=>{
+  vi.useFakeTimers()
+  const stop=new AbortController()
+  const bridge={heartbeat:vi.fn(async(_state:string)=>{}),poll:vi.fn(async()=>{stop.abort();return null})}
+  const {state,launch}=fixture()
+  state.present=true
+  state.url=home
+  const connect=vi.fn(async()=>host.connectEgo({name,account},launch,vi.fn()))
+    .mockImplementationOnce(async()=>{
+      await vi.advanceTimersByTimeAsync(25_000)
+      expect(bridge.heartbeat.mock.calls.length).toBeGreaterThanOrEqual(5)
+      throw Object.assign(Error(code),{code,phase:'account'})
+    })
+  const wait=async()=>{
+    expect(bridge.poll).not.toHaveBeenCalled()
+    expect(bridge.heartbeat).toHaveBeenLastCalledWith(expected,expect.any(Object))
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(bridge.heartbeat.mock.calls.filter(([s])=>s===expected).length).toBeGreaterThanOrEqual(5)
+  }
+  try {
+    await host.serveNamed(bridge,stop,{},vi.fn(),connect,wait)
+    expect(bridge.heartbeat).toHaveBeenLastCalledWith('ready',expect.objectContaining({accountVerifiedAt:expect.any(Number)}))
+    expect(bridge.poll).toHaveBeenCalledExactlyOnceWith(7)
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {stop.abort();vi.useRealTimers()}
+})
+
+it.each(['PAGE_LOGIN','PAGE_CAPTCHA','PAGE_UNUSUAL_TRAFFIC','PAGE_MISMATCH'])(
+  'does not carry stale account evidence into a handback following %s',async code=>{
+    const {state,launch}=fixture()
+    state.present=true
+    state.url=home
+    const stop=new AbortController()
+    const bridge={heartbeat:vi.fn(async()=>{}),poll:vi.fn()}
+    let entered=false
+    const connect=async()=>{
+      if (entered) return host.connectEgo({name,account},launch,vi.fn())
+      entered=true
+      return host.connectEgo({name,account},(id:number,input:object)=>{
+        if(id) throw Object.assign(Error(code),{code,phase:'account'})
+        return launch(id,input)
+      },vi.fn())
+    }
+    const wait=async()=>{
+      if(state.ownership==='agentDelegatedToUser') stop.abort()
+      state.ownership='agentDelegatedToUser'
+    }
+    await host.serveNamed(bridge,stop,{},vi.fn(),connect,wait)
+    expect(bridge.poll).not.toHaveBeenCalled()
+    expect(bridge.heartbeat).toHaveBeenLastCalledWith('handback',expect.objectContaining({accountVerifiedAt:undefined}))
+  })
+
+it('pairs and installs before login, then binds on handback without a second approval or premature claim',async t=>{
+  const dir=await folder(t),key=join(dir,'remote')
+  const pairs=await HostPairs.open(dir)
+  const {readRemote}=await import('../scripts/host-pair.mjs' as string)
+  const {launch,task,state,bind}=fixture()
+  state.owners=[]
+  Object.assign(task,{handOff:async()=>{state.ownership='agentDelegatedToUser'}})
+  const approvals=vi.fn()
+  const request=async(_:unknown,path:string,body:Record<string,unknown>)=>{
+    if(path==='/host/discover')return {service:'gemux',protocol:1,deferredAccount:true}
+    expect(body.account).toBeNull()
+    const offer=pairs.offer('owner',body)
+    if(offer.state==='pending') {
+      approvals()
+      pairs.change({action:'approve',id:offer.id,previous:null},()=>true)
+    }
+    return offer
+  }
+  const pairing={request,hosts:async()=>[{origin:'https://dev.example.ts.net:8443',nodeId:account}],sleep:async()=>{}}
+  const installer=vi.fn(async()=>({active:true}))
+  const event=vi.fn()
+  const opts={remote:'auto',name,key,install:true}
+  await host.setupHost(opts,{launch,event,installer,pairing})
+  expect(installer).toHaveBeenCalledOnce()
+  expect(bind).not.toHaveBeenCalled()
+  expect(event).toHaveBeenLastCalledWith(expect.objectContaining({event:'setup-ready',awaitingAccount:true,service:'active'}))
+  const device=await readRemote(key,'auto')
+  expect(device.account).toBeNull()
+  expect(pairs.keyFor('owner')).toBe(device.token)
+  const stop=new AbortController()
+  const bridge={
+    bindAccount:vi.fn(async(value:string)=>{pairs.bindAccount(device.token,value)}),
+    heartbeat:vi.fn(async()=>{}),poll:vi.fn(async()=>{stop.abort();return null}),
+  }
+  const connect=()=>host.connectDevice({...opts,device,bridge},launch,event)
+  const wait=vi.fn(async()=>{
+    expect(bridge.poll).not.toHaveBeenCalled()
+    expect(bridge.bindAccount).not.toHaveBeenCalled()
+    expect(bind).toHaveBeenCalledOnce()
+    if(wait.mock.calls.length===1) {
+      expect(bridge.heartbeat).toHaveBeenLastCalledWith('login',expect.any(Object))
+      state.owners=['owner@example.test']
+    } else {
+      expect(bridge.heartbeat).toHaveBeenLastCalledWith('handback',expect.any(Object))
+      state.ownership='agent'
+      if(wait.mock.calls.length>2)stop.abort()
+    }
+  })
+  await host.serveNamed(bridge,stop,opts,vi.fn(),connect,wait)
+  expect(bridge.bindAccount).toHaveBeenCalledExactlyOnceWith(account)
+  expect(bridge.poll).toHaveBeenCalledExactlyOnceWith(7)
+  expect(pairs.awaitingAccount).toBe(false)
+  expect(approvals).toHaveBeenCalledOnce()
+  expect((await readRemote(key,'auto')).account).toBe(account)
+  state.owners=['other@example.test']
+  await expect(host.setupHost(opts,{launch,event,installer,pairing})).rejects.toThrow('PAGE_MISMATCH')
+  expect((await readRemote(key,'auto')).account).toBe(account)
+  expect(JSON.stringify(event.mock.calls)).not.toContain(account)
+})
+
+it('allows a paired first login to finish on Gemini settings without navigating existing pages',async()=>{
+  const {launch,prior,state,newPage}=mixedSpace()
+  state.ownership='agentDelegatedToUser'
+  const request={...setup,paired:true}
+  await expect(launch(0,request)).rejects.toMatchObject({phase:'handback'})
+  expect(newPage).not.toHaveBeenCalled()
+  state.ownership='agent'
+  await expect(launch(0,request)).resolves.toMatchObject({account,anchor:'p4'})
+  for(const action of Object.values(prior)) expect(action).not.toHaveBeenCalled()
+})
+
+it('never promotes a device when binding is refused or the receipt is lost', async()=>{
+  const {launch}=fixture()
+  const bridge={bindAccount:vi.fn().mockRejectedValueOnce({code:'DEVICE_MISMATCH'}).mockRejectedValueOnce({code:'HOST_UNREACHABLE'})}
+  const device={account:null}
+  const attempt=()=>host.connectDevice({name,device,bridge},launch,vi.fn())
+  await expect(attempt()).rejects.toMatchObject({code:'PAGE_MISMATCH',phase:'account'})
+  expect(device.account).toBeNull()
+  await expect(attempt()).rejects.toMatchObject({code:'HOST_UNREACHABLE'})
+  expect(device.account).toBeNull()
+})
+
+it('accepts the same Google identity in hidden and visible controls without handing the space back',async()=>{
+  const {state,task,launch}=fixture()
+  const handOff=vi.fn()
+  Object.assign(task,{handOff})
+  state.owners=['Google Account (OWNER@example.test)','Google Account (owner@example.test)']
+  await expect(launch(0,{...setup,paired:true})).resolves.toMatchObject({account})
+  state.hiddenOwner=true
+  state.owners[0]='stale@example.test'
+  await expect(launch(0,{...setup,paired:true})).resolves.toMatchObject({account})
+  expect(handOff).not.toHaveBeenCalled()
+  state.hiddenOwner=false
+  for(const other of ['Google @','second@example.test']){
+    state.owners=['owner@example.test',other]
+    await expect(launch(0,{...setup,paired:true})).rejects.toMatchObject({code:'PAGE_LOGIN'})
+  }
 })

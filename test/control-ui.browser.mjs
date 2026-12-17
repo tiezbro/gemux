@@ -8,8 +8,10 @@ import { tmpdir } from 'node:os'
 import { randomBytes } from 'node:crypto'
 import { setTimeout as pause } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
+import { parse } from 'yaml'
 import { ConfigManager } from '../src/config/manager.ts'
 import { Store } from '../src/store/repositories.ts'
+import { topology as projectTopology } from '../src/control/topology.ts'
 import { startConsole } from '../src/control-web/index.ts'
 import { Engine } from '../src/core/engine.ts'
 import { HostBridge } from '../src/browser/bridge.ts'
@@ -119,7 +121,7 @@ try {
     return returned
   })
   consoleWeb = await startConsole({ stateDir, config, store, engine, tunnel, onboarding: { home: dir, cliPath },
-    runtime: () => ({ primaryLinked: engine.primaryLinked, web: bridge.connected, executor: bridge.connected, hostTabLimit: bridge.hostTabLimit,
+    runtime: () => ({ northRunning:!!server,southRunning:!!server, primaryLinked: engine.primaryLinked, web: bridge.connected, executor: bridge.connected, hostTabLimit: bridge.hostTabLimit,
       concurrency: bridge.capacity, tabs: bridge.tabCount }), writeClipboard: async value => { clipboard.push(value) } })
   server = await listenMcp({ config: () => config.current, host: engine,
     testLoopback: true, console: consoleWeb, tunnel, nativeCall: engine.nativeSouth.bind(engine) })
@@ -133,6 +135,18 @@ try {
   assert(!JSON.stringify(firstReport).includes(config.current.server.mcp_secret))
   browser = await chromium.launch({ channel: 'chrome', headless: true })
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, colorScheme: 'light' })
+  // Every navigation, including first login, gets a fresh, in-memory clipboard.
+  await page.addInitScript(() => {
+    window.writes = []
+    Object.defineProperty(navigator,'clipboard',{value:{
+      async write(items) {
+        if (window.rejectWrite) throw new DOMException('Denied','NotAllowedError')
+        const value=await (await items[0].getType('text/plain')).text()
+        window.writes.push({method:'write',value})
+      },
+      async writeText(value){window.writes.push({method:'writeText',value})},
+    }})
+  })
   page.setDefaultTimeout(4500)
   const failures = []
   page.on('pageerror', error => failures.push(error.message))
@@ -381,15 +395,29 @@ try {
   await topology.waitFor()
   assert.equal(await topology.locator('.path-track').getByRole('button').count(),4)
   const blocks = connectionPage.locator('.connect-grid .card')
-  assert.equal(await blocks.count(),5)
+  assert.equal(await blocks.count(),4)
   assert(await connectionPage.evaluate(main => main.querySelector('.topology').getBoundingClientRect().bottom <=
     main.querySelector('.connect-grid').getBoundingClientRect().top))
-  for (const label of ['Agent','Agent MCP','Tailscale','Gemini MCP','Ego Lite']) {
+  for (const label of ['Agent','Tailscale','Gemini MCP','Ego Lite']) {
     assert.equal(await connectionPage.getByRole('heading',{name:label,exact:true}).count(),1)
   }
   await click('嗅探')
   await stable()
-  await click('配置向导')
+  assert.equal(await page.getByRole('button',{name:'首次设置'}).count(),0)
+  await click('本机通信')
+  await sheet.getByText('本机通信 · Agent MCP',{exact:true}).waitFor()
+  await click('完成',sheet)
+  await click('原会话收件')
+  await sheet.getByText('最近交付记录').waitFor()
+  assert(await sheet.getByRole('button',{name:/自动委派|手动委派/}).count()>0)
+  await click('完成',sheet)
+  const locationMode=page.getByRole('group',{name:'Ego Lite 运行位置'})
+  await click('远程设备',locationMode)
+  await sheet.getByText('远程部署引导').waitFor()
+  await click('取消',sheet)
+  assert.equal(await locationMode.getByRole('button',{name:'远程设备'}).getAttribute('aria-pressed'),'false')
+  await click('安装 Prompt')
+  await sheet.getByText('安装 Prompt',{exact:true}).waitFor()
   assert.equal((await sheet.boundingBox()).width,750)
   await sheet.getByLabel('安装范围').selectOption('client')
   assert.match(await sheet.getByLabel('Agent Prompt').inputValue(), /gemux Host/)
@@ -404,7 +432,7 @@ try {
     await fits(w,h)
     assert.equal((await sheet.boundingBox()).width,expected)
   }
-  assert.equal(await page.locator('.setup-node').count(),5)
+  assert.equal(await page.locator('.setup-node').count(),0)
   assert.equal(await page.locator('.setup-indicators button').count(),0)
   await page.keyboard.press('Escape')
   await fits(375)
@@ -414,11 +442,11 @@ try {
   assert.equal(await sheet.getByRole('link',{name:'打开 gemux 管理后台'}).getAttribute('href'),firstReport.managementUrl)
   assert.equal(await page.locator('.setup-indicators').count(),0)
   await page.keyboard.press('Escape')
-  console.log('PASS installation deep links, non-interactive indicators and shared deployment report')
+  console.log('PASS installation deep links, no duplicate progress strip and shared deployment report')
   await click('查看报告')
   await sheet.getByText('部署报告', {exact:true}).waitFor()
   await page.keyboard.press('Escape')
-  console.log('PASS connection topology, five panels, read-only detection and scoped setup prompts')
+  console.log('PASS connection topology, four panels, read-only detection and scoped setup prompts')
   const hostState = (name, pattern) => page.locator('.agent-list .unit')
     .filter({ has: page.getByRole('button', { name: name + ' 设置', exact: true }) })
     .filter({ hasText: pattern }).waitFor()
@@ -520,38 +548,68 @@ try {
   console.log('PASS host-mode delegation, empty project list, dynamic session preferences and static policy contrast')
   await click('检查连接')
   await sheet.getByText('SQLite').waitFor()
-  await sheet.getByText(/已确认 HTTPS 入口可回到本机南向服务/).waitFor()
+  await sheet.getByText(/已确认请求回到本机服务/).waitFor()
+  // The visibility event enters the same loader as the eight-second poll.
+  const pollOpenSheet = async () => {
+    const response = page.waitForResponse(r => r.url() === origin + '/console-api/overview')
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await (await response).finished()
+  }
+  const onlyIssues=sheet.getByRole('checkbox',{name:'仅看异常'})
+  await onlyIssues.check()
+  const reportToggle = await onlyIssues.elementHandle()
+  await pollOpenSheet()
+  assert(await reportToggle.evaluate(el => el.isConnected && el.checked))
+  assert.equal(await sheet.getByText('通过',{exact:true}).count(),0)
+  assert(await sheet.getByText('待处理',{exact:true}).count()>0)
+  await onlyIssues.uncheck()
+  await sheet.getByText('SQLite',{exact:true}).waitFor()
   assert(returned && tunnel.online)
   await page.keyboard.press('Escape')
   await sheet.waitFor({ state: 'hidden' })
-  await topology.getByText('待首次领取', { exact:true }).waitFor()
+  assert.doesNotMatch(await topology.locator('.path-track').innerText(),/待首次领取|待处理|离线|已验证/)
+  await topology.locator('.loop').click()
+  await sheet.getByText('原生 MCP · 本次委派验证').waitFor()
+  await page.keyboard.press('Escape')
   assert.equal(await topology.locator('.path-node:last-child .path-icon.ok').count(),0)
   await page.locator('.connect-grid').getByText('待首次领取', {exact:true}).waitFor()
   await drill('HTTPS 入口')
   await sheet.getByText('已确认在线').waitFor()
   await page.keyboard.press('Escape')
   console.log('PASS authenticated 7-slot bridge capacity, inactive built-in controls and credential-free loopback tunnel return')
-  await topology.getByRole('button', {name:/开发主机/}).click()
-  await sheet.getByText('Agent MCP', {exact:true}).waitFor()
-  await page.keyboard.press('Escape')
+  for(const [node,detail] of [['开发主机','Agent MCP'],['设备通信','通信与映射'],['浏览器设备','资源使用'],['云端工具','HTTPS 连通性']]){
+    await topology.getByRole('button',{name:new RegExp(node)}).click()
+    await sheet.getByText(detail,{exact:true}).waitFor()
+    assert(await sheet.locator('.inspection-dot').count()>0)
+    await fits(375)
+    await click('完成',sheet)
+  }
+  await fits(1440)
   await drill('gemux Host')
   await sheet.getByText('最近心跳').waitFor()
   await page.keyboard.press('Escape')
   await page.locator('main h1').focus()
   await shot('connect')
-  // Only the remote Host is a fixture. The UI must never receive connector credentials.
+  // Simulate the remote device only. A browser receives the private link only on explicit copy.
   const device = 'e'.repeat(16)
   const offer = {id:'f'.repeat(24),device,until:Date.now()+60000,approved:false}
   const approvals = []
-  const viewPath = origin + '/console-api/overview'
+  const viewPath = origin + '/console-api/{overview,hosts}'
   const authorizePath = origin + '/console-api/device/connector'
   let browserHost = {paired:false,online:false}
+  let loopFixture
   const network = {state:'online',serve:true,funnel:true}
   await page.route(viewPath, async route => {
     const response = await route.fetch()
     const json = await response.json()
-    json.web = json.executor = browserHost.online
+    json.web = json.executor = browserHost.online && browserHost.state==='ready'
     json.connections = {mode:'remote',privateGateway:true,network,host:browserHost}
+    json.topology=projectTopology({
+      config:{current:{...config.current,bridge:{...config.current.bridge,private_origin:'https://private.example.test:8443'}}},
+      store, bridge:{...browserHost,devices:{current:browserHost.paired?browserHost:undefined},browserEvidence:browserHost},
+      runtime:()=>({northRunning:true,southRunning:true,primaryLinked:!!loopFixture}),
+    },network,[{host:'omp',agent:'omp',detected:true,status:'managed'}],true,['omp'])
+    if(loopFixture) json.verificationLoop=loopFixture
     await route.fulfill({response,json})
   })
   const hostActions = async expected => {
@@ -568,81 +626,126 @@ try {
   await click('安装 Prompt',sheet)
   assert.match(await sheet.getByLabel('Agent Prompt').inputValue(), /--remote auto/)
   await page.keyboard.press('Escape')
-  browserHost.pending = [{name:'browser-demo',id:device}]
-  await hostActions([])
-  assert.equal(await sheet.getByRole('button',{name:'配对',exact:true}).count(),1)
-  await page.keyboard.press('Escape')
-  browserHost.pending[0].approved = true
-  await hostActions([])
+  await drill('gemux Host')
+  const refreshDevice = sheet.getByRole('button',{name:'刷新设备'})
+  await refreshDevice.focus()
+  browserHost.pending = [{name:'browser-demo',id:device,until:Date.now()+300000}]
+  // First arrival must be visible with no user action or synthetic event.
+  await sheet.getByText(/剩余时间.*\d\d:\d\d/).waitFor({timeout:12000})
+  assert(await refreshDevice.evaluate(el => el === document.activeElement))
+  await click('配对',sheet)
+  const confirmPair = sheet.getByRole('button',{name:'确认连接'})
+  const previousConfirm = await confirmPair.elementHandle()
+  browserHost.pending = [{name:'replacement',id:'d'.repeat(16),until:Date.now()+300000}]
+  await pollOpenSheet()
+  await sheet.getByText(/配对请求已过期/).waitFor()
+  assert(await previousConfirm.evaluate(el => el.isConnected && el.disabled))
+  assert(!(await sheet.innerText()).includes('replacement'))
+  await click('取消',sheet)
+  browserHost.pending = [{name:'browser-demo',id:device,until:Date.now()+2000}]
+  await pollOpenSheet()
+  await sheet.getByText('browser-demo',{exact:true}).waitFor()
+  await click('配对',sheet)
+  await sheet.getByText(/配对请求已过期/).waitFor()
+  assert(await confirmPair.isDisabled())
+  await click('取消',sheet)
+  await sheet.getByText(/配对请求已过期/).waitFor()
+  assert(await sheet.getByRole('button',{name:'配对',exact:true}).isDisabled())
+  browserHost.pending = [{name:'browser-demo',id:device,until:Date.now()+300000}]
+  const devicePath = origin + '/console-api/device'
+  const attempts = []
+  await page.route(devicePath,route => {
+    attempts.push(route.request().postDataJSON())
+    browserHost.pending[0].approved = true
+    return route.fulfill({json:{host:browserHost}})
+  })
+  await pollOpenSheet()
+  await click('配对',sheet)
+  await confirmPair.click()
   await sheet.getByText('等待激活',{exact:true}).waitFor()
+  assert.deepEqual(attempts,[{action:'approve',id:device,previous:null}])
+  await page.unroute(devicePath)
+  browserHost = {id:device,paired:true,name:'browser-demo',online:true,accountPending:true}
+  await pollOpenSheet()
+  await sheet.getByText(/尚未绑定/).waitFor()
   await page.keyboard.press('Escape')
+  assert.match(await page.locator('.issue-note').innerText(),/尚未绑定/)
+  await drill('Google 账号')
+  await sheet.getByText(/尚未绑定/).waitFor()
   browserHost = {id:device,paired:true,name:'browser-demo',online:false}
+  await pollOpenSheet()
+  await sheet.getByText('未核实',{exact:true}).first().waitFor()
+  await page.keyboard.press('Escape')
+  console.log('PASS open Host tracks pairing, approval expiry, activation and pending account')
   await hostActions(['修复 Prompt'])
+  const deviceNode=topology.getByRole('button',{name:/浏览器设备/})
+  assert.equal(await deviceNode.locator('.path-icon.off').count(),1)
   await click('修复 Prompt',sheet)
   assert.match(await sheet.getByLabel('Agent Prompt').inputValue(), /保留原配对/)
   await page.keyboard.press('Escape')
   network.state = 'login'
   await hostActions(['网络修复 Prompt'])
   await click('网络修复 Prompt',sheet)
-  assert.match(await sheet.getByLabel('Agent Prompt').inputValue(), /Tailscale 需要登录/)
+  const repairPrompt=await sheet.getByLabel('Agent Prompt').inputValue()
+  assert.match(repairPrompt, /Tailscale 需要登录/)
+  assert.match(repairPrompt, /双端通信/)
+  assert(!repairPrompt.includes(device))
   await page.keyboard.press('Escape')
   network.state = 'online'
-  browserHost.online = true
+  Object.assign(browserHost,{online:true,state:'ready',legacy:false,browserVersion:'0.6.5.30',spaceName:'gemux-demo',accountVerifiedAt:Date.now(),accountBound:true})
   await hostActions([])
   await page.keyboard.press('Escape')
-  await topology.getByRole('button',{name:/浏览器设备/}).click()
+  await drill('浏览器 专用空间')
+  await sheet.getByText('gemux-demo',{exact:true}).waitFor()
   await click('修复 Prompt',sheet)
   assert.match(await sheet.getByLabel('Agent Prompt').inputValue(), /核查 Ego Lite/)
   await page.keyboard.press('Escape')
   await fits(1440)
   console.log('PASS Host actions match installation, approval, offline and online states')
-  // Keep the real OS clipboard out of this check. A rejected write must select
-  // only the command, without the surrounding instructions or the button.
-  await page.evaluate(() => {
-    window.copiedCommands = []
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable:true,
-      value:{ async writeText(text) {
-        if (window.copiedCommands.length) throw new DOMException('Denied','NotAllowedError')
-        window.copiedCommands.push(text)
-      } },
-    })
+  await click('远程设备',locationMode)
+  assert(!await sheet.isVisible())
+  await click('本机',locationMode)
+  await sheet.getByText('切回本机 Host').waitFor()
+  await click('取消',sheet)
+  assert.equal(await locationMode.getByRole('button',{name:'远程设备'}).getAttribute('aria-pressed'),'true')
+  const copyCalls=[]
+  page.on('request',request=>{
+    if(request.url().endsWith('/connector/link') || request.url().endsWith('/device/copy')) copyCalls.push(request.postDataJSON())
   })
-  await drill('自定义应用')
-  await sheet.getByText('在已配对的浏览器电脑上关联',{exact:true}).click()
-  const command = '"$HOME/.local/bin/gemux-host-connector"'
-  const commandText = sheet.locator('details pre')
-  const copyCommand = sheet.getByRole('button',{name:'复制命令',exact:true})
-  assert.equal(await commandText.innerText(),command)
-  for (const width of [1440,320,375]) {
-    await fits(width)
-    const bounds = await commandText.boundingBox()
-    assert(bounds.x + bounds.width <= (await copyCommand.boundingBox()).x)
-    assert(await commandText.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+  const assertCopied=async(method,count)=>{
+    await sheet.getByText(/已复制 MCP 链接到当前设备/).waitFor()
+    const result=await page.evaluate(()=>window.writes)
+    assert.equal(result.length,count)
+    assert.equal(result.at(-1).method,method)
+    assert(result.at(-1).value==='https://stable.example.test/mcp/'+config.current.server.mcp_secret)
+    assert(!(await page.locator('body').innerHTML()).includes(config.current.server.mcp_secret))
+    assert.equal(clipboard.length,0)
+    assert.deepEqual(copyCalls.at(-1),{origin:'https://stable.example.test'})
   }
-  await copyCommand.click()
-  await sheet.getByText('已复制',{exact:true}).waitFor()
-  assert.deepEqual(await page.evaluate(() => window.copiedCommands),[command])
-  await shot('host-command')
-  await copyCommand.click()
-  await sheet.getByText(/请手动复制/).waitFor()
-  assert.equal(await page.evaluate(() => String(getSelection())),command)
-  assert.deepEqual(await page.evaluate(() => window.copiedCommands),[command])
-  await page.evaluate(() => { delete navigator.clipboard; delete window.copiedCommands })
-  await page.keyboard.press('Escape')
-  await fits(1440)
-  console.log('PASS exact Host command copy and manual selection fallback')
-  const copyPath = origin + '/console-api/device/copy'
-  const copyCalls = []
-  browserHost.canCopy = true
-  browserHost.copyChallenge = 'a'.repeat(24)
-  await page.route(copyPath,route => {
-    copyCalls.push(route.request().postDataJSON())
-    return route.fulfill({json:{copied:true}})
-  })
+  browserHost.online=false
+  browserHost.state='offline'
   await click('刷新')
   await stable()
+  await drill('HTTPS 入口')
+  await sheet.getByText('https://stable.example.test',{exact:true}).waitFor()
+  await click('复制 MCP 链接',sheet)
+  await assertCopied('write',1)
+  await page.keyboard.press('Escape')
+  Object.assign(browserHost,{online:true,state:'handback',waitingForHandback:true})
+  await click('刷新')
+  await stable()
+  await drill('gemux Host')
+  assert.match(await sheet.innerText(),/在线 · 用户接管/)
+  assert.equal(await deviceNode.locator('.path-icon.ok').count(),1)
+  assert.match(await sheet.innerText(),/暂停.*交还.*自动恢复/)
+  await page.keyboard.press('Escape')
+  await drill('Google 账号')
+  await sheet.getByText('接管前已核实',{exact:true}).waitFor()
+  await click('登录指引',sheet)
+  await sheet.getByText(/交还给 Agent/).waitFor()
+  await click('完成',sheet)
   await drill('自定义应用')
+  assert.doesNotMatch(await sheet.innerText(),/gemux-host-connector|复制命令/)
   const copyLink = sheet.locator('ol li:nth-child(2)').getByRole('button',{name:'复制 MCP 链接'})
   await copyLink.hover()
   assert.match(await sheet.getByRole('tooltip').innerText(),/stable\.example\.test\/mcp\//)
@@ -658,13 +761,61 @@ try {
     if (width === 375) await shot('mcp-link-mobile')
   }
   await shot('mcp-link')
+  assert.match(await sheet.locator('#mcp-tip').innerText(),/复制到当前设备/)
   await copyLink.click()
-  assert.equal(copyCalls.length,0)
-  await click('确认复制',sheet)
-  await sheet.getByText('已复制到浏览器电脑',{exact:true}).waitFor()
-  assert.deepEqual(copyCalls,[{device,challenge:browserHost.copyChallenge,confirmed:true}])
-  await click('完成',sheet)
-  await page.unroute(copyPath)
+  await assertCopied('write',2)
+  await page.evaluate(()=>{window.rejectWrite=true})
+  await copyLink.click()
+  await sheet.getByText(/未能确认复制/).waitFor()
+  assert.equal(await page.evaluate(()=>window.writes.length),2)
+  await page.keyboard.press('Escape')
+  browserHost.waitingForHandback=false
+  for (const [state,label] of [['login','需要登录'],['captcha','待验证'],['account_mismatch','账号不一致'],['ready','已核实']]) {
+    browserHost.state=state
+    await click('刷新')
+    await stable()
+    assert.equal(await deviceNode.locator(state==='ready'?'.path-icon.ok':'.path-icon.blocked').count(),1)
+    await drill('Google 账号')
+    await sheet.getByText(label,{exact:true}).waitFor()
+    await click('完成',sheet)
+  }
+  assert.match(await page.locator('.connect-grid').innerText(), /通道在线/)
+  console.log('PASS device status, trusted current-browser clipboard while offline or user-controlled, denial and handback')
+  loopFixture={id:'one-run',steps:Array.from({length:7},(_,i)=>({
+    label:'验证步骤 '+(i+1),status:i===6?'failed':'ok',detail:'本次步骤 '+(i+1),
+  }))}
+  await click('刷新')
+  await stable()
+  const loop=topology.locator('.loop')
+  assert.match(await loop.innerText(),/6 \/ 7/)
+  await loop.click()
+  await sheet.getByText('失败',{exact:true}).waitFor()
+  assert.equal(await sheet.getByText('已完成',{exact:true}).count(),6)
+  await click('测试委派',sheet)
+  assert.match(await sheet.getByLabel('Agent Prompt').inputValue(),/claim_turn/)
+  await page.keyboard.press('Escape')
+  await loop.click()
+  loopFixture.steps[6].status='ok'
+  await pollOpenSheet()
+  await sheet.getByRole('button',{name:'重新验证'}).waitFor()
+  await page.keyboard.press('Escape')
+  await click('刷新')
+  await stable()
+  assert.match(await loop.innerText(),/收件与展示已验证/)
+  await loop.click()
+  assert.equal(await sheet.getByText('已完成',{exact:true}).count(),7)
+  assert.equal(await sheet.getByRole('button',{name:'重新验证'}).count(),1)
+  await page.keyboard.press('Escape')
+  loopFixture=undefined
+  console.log('PASS one-run verification loop distinguishes partial evidence, failure and seven completed steps')
+  browserHost.connectorClaim = {...offer,until:Date.now()+1800}
+  await click('刷新')
+  await stable()
+  await click('核对关联请求')
+  await sheet.getByText(/请求已过期或已处理/).waitFor()
+  assert(await sheet.getByRole('button',{name:'允许领取一次'}).isDisabled())
+  await click('取消',sheet)
+  offer.until=Date.now()+60000
   browserHost.connectorClaim = offer
   await page.route(authorizePath, route => {
     approvals.push(route.request().postDataJSON())
@@ -690,20 +841,14 @@ try {
   await stable()
   console.log('PASS remote connector grant confirmation with a simulated browser Host')
   for (const width of [320, 375, 750, 751, 1040, 1440]) await fits(width)
-  await click('初始化向导')
+  await click('手动配置')
   await click('下一步', sheet)
-  await click('复制关联地址', sheet)
-  await click('取消', sheet)
-  assert.equal(clipboard.length, 0)
-  await click('复制关联地址', sheet)
+  await page.evaluate(()=>{delete navigator.clipboard.write})
+  await sheet.getByText('https://stable.example.test',{exact:true}).waitFor()
+  await click('复制 MCP 链接',sheet)
+  await assertCopied('writeText',3)
   await fits(375)
-  await shot('copy-confirmation')
-  await click('确认复制', sheet)
-  await sheet.getByText('已复制到服务主机剪贴板').waitFor()
-  assert.equal(clipboard.length, 1)
-  assert(clipboard[0] === 'https://stable.example.test/mcp/' + config.current.server.mcp_secret)
-  assert(!await page.locator('body').innerText().then(text => text.includes(config.current.server.mcp_secret)))
-  await click('返回', sheet)
+  await shot('copy-manual')
   await fits(1440)
   await click('选择 Agent', sheet)
   const agentOptions = sheet.getByRole('checkbox')
@@ -720,39 +865,56 @@ try {
   assert(!engine.primaryLinked)
   await page.getByText(/尚未观察到原生领取/).waitFor()
   // Exercise native claim state via an in-process test executor, not a hardcoded connectivity flag.
-  const dispatchSample = async trigger => {
-    const sample = engine.north({ caller: 'local', agent: 'omp', trigger, session_id: 'ui-session-'+trigger,
+  const dispatchSample = async (trigger, key = trigger) => {
+    const sample = engine.north({ caller: 'local', agent: 'omp', trigger, session_id: 'ui-session-'+key,
       cwd: join(dir, 'workspace'), modes: ['readonly'] }, 'delegate_turn', {
-      delegation_id: 'ui-claim-'+trigger, prompt: 'Check receipt', mode: 'readonly',
+      delegation_id: 'ui-claim-'+key, prompt: 'Check receipt', mode: 'readonly',
     })
     let jobForHost
     for (let i = 0; i < 100 && !jobForHost; i++) {
       jobForHost = await Promise.race([host.poll(7), sample.then(() => { throw Error('Unexpected early receipt') })])
       if (!jobForHost) await pause(10)
     }
-    assert.equal(jobForHost?.delegation_id, 'ui-claim-'+trigger)
+    assert.equal(jobForHost?.delegation_id, 'ui-claim-'+key)
     assert.equal(jobForHost.maxTabs, 7)
-    await host.arm(jobForHost, 'settings-page-'+trigger)
-    await host.confirm(jobForHost, 'settings-page-'+trigger, 'settings-chat-'+trigger)
+    await host.arm(jobForHost, 'settings-page-'+key)
+    await host.confirm(jobForHost, 'settings-page-'+key, 'settings-chat-'+key)
     const ticket = { turn_id: jobForHost.turn_id }
     await engine.nativeSouth('claim_turn', ticket, AbortSignal.timeout(3000))
     await engine.nativeSouth('submit_turn', { ...ticket, action: 'deliver', body: 'ok', operation_id: 'finish' }, AbortSignal.timeout(3000))
     const completed = await sample
     assert.equal(completed.status, 'completed')
-    assert.equal((await summary()).agents.find(a=>a.id==='omp').autoVerified,false)
-    await engine.north({ caller:'local', agent:'omp', trigger, session_id:'ui-session-'+trigger,
+    const previousAuto = (await summary()).agents.find(a=>a.id==='omp').autoVerified
+    if (key === trigger) assert.equal(previousAuto, false)
+    await engine.north({ caller:'local', agent:'omp', trigger, session_id:'ui-session-'+key,
       cwd:join(dir,'workspace'), modes:['readonly'] }, 'delegate_turn', {
-        action:'acknowledge', delegation_id:'ui-claim-'+trigger, receipt_sha256:completed.delivery.sha256,
+        action:'acknowledge', delegation_id:'ui-claim-'+key, receipt_sha256:completed.delivery.sha256,
       })
     const acknowledged = await summary()
     assert.equal(acknowledged.verified,true)
-    assert.equal(acknowledged.agents.find(a=>a.id==='omp').autoVerified,trigger==='auto')
+    assert.equal(acknowledged.agents.find(a=>a.id==='omp').autoVerified,previousAuto || trigger==='auto')
+    return jobForHost.preferences
   }
   await page.goto(origin+'/?page=connect&setup=1')
-  await page.locator('.setup-indicators').waitFor()
+  await topology.waitFor()
+  // Keep this status sheet open while an actual native request changes the facts.
+  await page.setViewportSize({width:375,height:480})
+  await topology.getByRole('button',{name:/云端工具/}).click()
+  const claimRow = sheet.locator('.serviceRow').filter({hasText:'原生工具领取'})
+  await claimRow.locator('.inspection-dot:not(.ok)').waitFor()
+  const body = sheet.locator('.modal-body')
+  const scroll = await body.evaluate(el => el.scrollTop = Math.min(40,el.scrollHeight-el.clientHeight))
+  assert(scroll>0)
   await dispatchSample('manual')
+  await pollOpenSheet()
+  await claimRow.locator('.inspection-dot.ok').waitFor()
+  assert.equal(await body.evaluate(el => el.scrollTop),scroll)
+  await page.keyboard.press('Escape')
+  await fits(1440)
+  assert.equal(await topology.locator('.path-node:last-child .path-icon.ok').count(),1)
+  console.log('PASS open Gemini Web status follows native claim and preserves scroll')
   await click('刷新')
-  await page.locator('.setup-indicators').waitFor({state:'detached'})
+  await page.waitForURL(url=>!url.searchParams.has('setup'))
   assert(!new URL(page.url()).searchParams.has('setup'))
   await page.goto(origin+'/?page=connect&setup=1&focus=gemini')
   await sheet.getByText('Gemini 自定义应用',{exact:true}).waitFor()
@@ -770,6 +932,15 @@ try {
   console.log('PASS separate manual and auto native receipts in signed reports')
   await click('刷新')
   await page.getByText(/已观察到原生领取成功/).waitFor()
+  // The real native fixture submitted and acknowledged, without reading a
+  // file or confirming terminal display. A receipt alone is not 7/7 proof.
+  assert.match(await loop.innerText(),/原生 MCP · 收件已验证/)
+  await loop.click()
+  assert.equal(await sheet.getByText('已完成',{exact:true}).count(),5)
+  assert.equal(await sheet.getByText('未核实',{exact:true}).count(),2)
+  assert.match(await sheet.locator('.unit').filter({hasText:'工具实际调用'}).innerText(),/未核实/)
+  assert.match(await sheet.locator('.unit').filter({hasText:'原终端展示'}).innerText(),/宿主未提供展示回执/)
+  await page.keyboard.press('Escape')
   await drill('自定义应用')
   await sheet.getByText('已观察到原生领取成功').waitFor()
   assert.equal(await topology.locator('.path-node:last-child .path-icon.ok').count(),1)
@@ -782,6 +953,10 @@ try {
   }
   const valid = process.env.GEMUX_UI_TEST_MENTION || '@My Tools'
   await mention.fill(valid)
+  const field = await mention.elementHandle()
+  await pollOpenSheet()
+  assert(await field.evaluate(el => el.isConnected))
+  assert.equal(await mention.inputValue(),valid)
   await click('加入草稿', sheet)
   await click('预览并应用')
   await click('应用配置', sheet)
@@ -836,7 +1011,7 @@ try {
   assert.equal(await readFile(hostPath, 'utf8'), raw)
   await assert.rejects(readFile(extension), { code: 'ENOENT' })
   await assert.rejects(readFile(hook), { code: 'ENOENT' })
-  console.log('PASS wizard, loopback confirmation with fake clipboard, native claim status, batch install and exact restore')
+  console.log('PASS manual configuration, fake browser clipboard, native claim status, batch install and exact restore')
   const omp = join(dir, '.omp/agent/extensions/gemux.ts')
   const hermes = join(dir, '.hermes/plugins/gemux/__init__.py')
   const manifest = join(dirname(hermes), 'plugin.yaml')
@@ -912,6 +1087,15 @@ try {
   assert.match(await page.locator('main').innerText(), /Task/)
   assert.doesNotMatch(await page.locator('main').innerText(), retiredWebControls)
   await picker.selectOption('hydrogen')
+  await applyDraft()
+  await page.reload()
+  await stable()
+  await picker.waitFor()
+  assert.equal(await picker.inputValue(), 'hydrogen')
+  assert.equal(parse(await readFile(path, 'utf8')).egolite.web.model, 'hydrogen')
+  assert.equal(config.current.workspaces['ui.test'].web?.model, undefined)
+  assert.equal(await host.poll(7), null)
+  assert.deepEqual(await dispatchSample('manual', 'global-model'), { mode: 'task', model: 'hydrogen' })
   await link('常用设置')
   const preset = async (id, choice) => {
     await scope.selectOption(id)
@@ -933,6 +1117,8 @@ try {
   await stable()
   assert.deepEqual(config.current.egolite.web, { model: 'hydrogen' })
   assert.deepEqual(config.current.workspaces['ui.test'].web, { model: 'auto' })
+  assert.deepEqual(await dispatchSample('manual', 'project-model'), { mode: 'task', model: 'auto' })
+  console.log('PASS saved global Hydrogen reaches a new Host job and project Auto overrides it')
   assert.deepEqual(config.current.upstream_agents[0].web, { model: 'carbon' })
   assert.deepEqual(config.current.session_preferences[session].web, { model: 'neon' })
   await click('恢复继承')
@@ -1183,7 +1369,7 @@ try {
   await link('验收与审计')
   assert.match(await page.locator('main').innerText(), /检查变更完整性/)
   await link('连接')
-  await click('初始化向导')
+  await click('手动配置')
   await click('下一步', sheet)
   await click('选择 Agent', sheet)
   await click('下一步', sheet)

@@ -15,6 +15,9 @@ import { ConnectorClaim } from '../hosts/connector-claim.js'
 import type { HostBridge } from '../browser/bridge.js'
 import type { TailscaleStatus } from '../hosts/tailscale.js'
 import type { HostBlock } from '../browser/bridge-client.js'
+import { applyHostBatch, applyHostChange, discoverHosts, hostNames, previewHostBatch, previewHostChange } from '../hosts/onboard.js'
+import { verificationLoop } from './verification-loop.js'
+import { topology, browserIssue, browserStatus } from './topology.js'
 
 const hostNotices: Record<HostBlock, string> = {
   PAGE_LOGIN: '请在专用浏览器中核实 Google 登录，完成后恢复执行器。',
@@ -23,7 +26,6 @@ const hostNotices: Record<HostBlock, string> = {
   EGO_SPACE_MISSING: '未找到 Ego Lite 专用空间，请检查浏览器及空间归属。',
   EGO_SPACE_NOT_OWNED: 'Ego Lite 专用空间当前由用户控制，网页委派已暂停。',
 }
-import { applyHostBatch, applyHostChange, discoverHosts, hostNames, previewHostBatch, previewHostChange } from '../hosts/onboard.js'
 
 export interface ConsoleOptions {
   config: ConfigManager
@@ -33,9 +35,10 @@ export interface ConsoleOptions {
   network?: () => Promise<TailscaleStatus>
   bridge?: HostBridge
   runtime?: () => {
+    northRunning?: boolean; southRunning?: boolean
     executor?: boolean; web?: boolean; tabs?: number; concurrency?: number; activeSlots?: number
     blockReason?: HostBlock
-    browserRunning?: boolean; primaryLinked?: boolean; hostTabLimit?: number; tunnelProcess?: TunnelProcess
+    catalogServedAt?: number; browserRunning?: boolean; primaryLinked?: boolean; hostTabLimit?: number; tunnelProcess?: TunnelProcess
   }
   autostart?: { get(): Promise<boolean>; set(on: boolean): Promise<void> }
   onboarding?: { home?: string; cliPath?: string }
@@ -51,10 +54,11 @@ const revisionField = { revision: z.string().regex(/^[a-f0-9]{64}$/) }
 const applyHost = z.union([hostChange.extend(revisionField), hostBatch.extend(revisionField)])
 
 /** Public pages see aggregate counters only. Never project a full job or configuration here. */
-export function publicStatus({ config, store, runtime }: ConsoleOptions) {
+export function publicStatus({ config, store, runtime, bridge }: ConsoleOptions) {
   const current = runtime?.()
   return {
     version, uptimeSec: Math.floor(process.uptime()), memoryBytes: process.memoryUsage().rss,
+    waitingForHandback: !!bridge?.waitingForHandback,
     connected: current?.executor === true, paused: config.paused || config.current.server.pause_new,
     ...store.delegationCounts(new Date().setHours(0, 0, 0, 0)),
   }
@@ -127,7 +131,29 @@ function managedIssue(config: ConfigManager, state?: TunnelProcess) {
   }
 }
 
-function diagnostics({ config, store, runtime, tunnel }: ConsoleOptions) {
+function eligibleAgents(config: ConfigManager) {
+  const cfg = config.current
+  const enabled = (policy: { enabled: boolean, pause_new: boolean, delegation: string }) =>
+    policy.enabled && !policy.pause_new && policy.delegation !== 'off'
+  return config.paused || !enabled(cfg.server) ? [] :
+    cfg.upstream_agents.filter(a => a.type === 'native' && a.adapter && enabled(a) && a.modes.length &&
+      (a.policy_source === 'host' ||
+        a.workspaces.some(id => enabled(cfg.workspaces[id]) && a.modes.some(mode => cfg.workspaces[id].modes.includes(mode)))))
+}
+
+function inspectAdapters({onboarding,config}: ConsoleOptions) {
+  if (!onboarding) return Promise.resolve([])
+  return discoverHosts({...onboarding,config:config.current,configPath:config.configPath,envFile:config.envFile})
+}
+
+function diagram(options:ConsoleOptions, network:TailscaleStatus, adapters:Awaited<ReturnType<typeof inspectAdapters>>) {
+  const https = !managedIssue(options.config,options.runtime?.().tunnelProcess) && !!options.tunnel?.online
+  return topology(options,network,adapters,https,eligibleAgents(options.config).map(a=>a.id))
+}
+
+function diagnostics(options: ConsoleOptions) {
+  const {config,store,runtime,tunnel} = options
+  const browser = browserIssue(options)
   const live = runtime?.()
   const cfg = config.current
   const health = store.health()
@@ -135,12 +161,7 @@ function diagnostics({ config, store, runtime, tunnel }: ConsoleOptions) {
   const issue = managedIssue(config, live?.tunnelProcess)
   const online = !issue && tunnel?.online
   const validDb = health.foreign_keys && health.journal_mode === 'wal'
-  const enabled = (policy: { enabled: boolean, pause_new: boolean, delegation: string }) =>
-    policy.enabled && !policy.pause_new && policy.delegation !== 'off'
-  const eligible = config.paused || !enabled(cfg.server) ? [] :
-    cfg.upstream_agents.filter(a => a.type === 'native' && a.adapter && enabled(a) && a.modes.length &&
-      (a.policy_source === 'host' ||
-        a.workspaces.some(id => enabled(cfg.workspaces[id]) && a.modes.some(mode => cfg.workspaces[id].modes.includes(mode)))))
+  const eligible = eligibleAgents(config)
   const deliveries = store.recentDelegations().flatMap(({ data }) => data.delivery ? [data.delivery] : [])
   const received = deliveries.filter(d => d.host_received).length
   const displayed = deliveries.filter(d => d.displayed).length
@@ -155,8 +176,8 @@ function diagnostics({ config, store, runtime, tunnel }: ConsoleOptions) {
       detail: eligible.length + ' 个原生 Agent 已开放委派，其中 ' + eligible.filter(a => a.policy_source === 'host').length +
         ' 个继承当前工作树权限。客户端安装和实际可用权限需另行核验。' },
     { id: 'web', label: '网页通道', status: live?.web && !partial ? 'ok' : 'blocked',
-      detail: partial ? '内置驱动缺少默认模式的发件选择器，请核对 egolite.selectors。' :
-        live?.web ? '已接入网页调度通道，登录与应用关联单独核验' : '网页调度通道未连接' },
+      detail: browser ?? (partial ? '内置驱动缺少默认模式的发件选择器，请核对 egolite.selectors。' :
+        live?.web ? '已接入网页调度通道，登录与应用关联单独核验' : '网页调度通道未连接') },
     { id: 'browser', label: '浏览器实例',
       status: live?.browserRunning === false ? 'off' : live?.browserRunning || live?.tabs !== undefined ? 'ok' :
         !live?.web ? 'off' : 'blocked',
@@ -169,8 +190,8 @@ function diagnostics({ config, store, runtime, tunnel }: ConsoleOptions) {
     { id: 'mention', label: '应用提及名和工具清单', status: appMention.safeParse(mention).success ? 'ok' : 'blocked',
       detail: mention + ' · 服务定义了 ' + Object.keys(southInputs).length + ' 项工具，实际可用范围逐单核对' },
     { id: 'executor', label: '执行器', status: live?.executor ? 'ok' : 'blocked',
-      detail: live?.executor ? '执行器已连接，每次调用仍需核验' :
-        live?.blockReason ? hostNotices[live.blockReason] : '尚未连接执行器' },
+      detail: browser ?? (live?.executor ? '执行器已连接，每次调用仍需核验' :
+        live?.blockReason ? hostNotices[live.blockReason] : '尚未连接执行器') },
     { id: 'tunnel', label: 'HTTPS 入口',
       status: online ? 'ok' : !site && cfg.tunnel.mode === 'off' ? 'off' : 'blocked',
       detail: (site ? site + ' · ' : '') + (issue ?? (online ? '已确认 HTTPS 入口可回到本机南向服务' :
@@ -185,9 +206,10 @@ function diagnostics({ config, store, runtime, tunnel }: ConsoleOptions) {
 // Evidence covers the recent ledger only. Never infer terminal display or token use.
 export async function deploymentSummary(options: ConsoleOptions) {
   const {config,store,bridge} = options
-  const status = await options.network?.().catch(() => undefined)
+  const [status, adapters] = await Promise.all([options.network?.().catch(() => undefined),inspectAdapters(options)])
   const cfg = config.current
   const privateUrl = cfg.bridge?.private_origin
+  const {waitingForHandback, online:hostOnline, state:hostState} = browserStatus(options)
   const live = options.runtime?.()
   const rows = store.recentDelegations()
   const received = rows.filter(r => r.data.delivery?.host_received)
@@ -199,14 +221,16 @@ export async function deploymentSummary(options: ConsoleOptions) {
   return sanitize({
     version, administrator:'admin', access:privateUrl ? 'tailnet' : 'local', managementUrl:privateUrl ?? 'http://127.0.0.1:' + cfg.server.control_port + '/',
     remote:!!privateUrl, network:status?.state ?? 'unknown', serve:status?.serve,
-    hostOnline:!!(live?.web && live.executor), hostVersion:bridge?.devices?.current?.version,
+    topology:diagram(options,status ?? {state:'unknown'},adapters),
+    catalogServedAt:live?.catalogServedAt, operationPermissions:'unverified',
+    waitingForHandback, hostOnline, hostState, hostVersion:bridge?.devices?.current?.version,
     tunnel:!managedIssue(config,live?.tunnelProcess) && !!options.tunnel?.online,
     primaryLinked:!!live?.primaryLinked, paused:config.paused || cfg.server.pause_new,
     pendingRestart:config.pendingRestart, agents, defaultDelegation:cfg.server.default_delegation ?? 'manual',
     received:received.length, displayed:received.filter(r => r.data.delivery?.displayed).length,
     verified:native.length > 0,
     next:['check_management_access',
-      ...(!live?.executor ? ['check_browser_host'] : []),
+      ...(waitingForHandback ? ['return_control_to_agent'] : !hostOnline ? ['check_browser_host'] : !live?.executor ? ['check_browser_and_account'] : []),
       ...(!options.tunnel?.online ? ['check_https'] : []),
       ...(!live?.primaryLinked ? ['check_app_and_claim'] : []),
       ...(native.length ? [] : ['verify_readonly_delegation']),
@@ -225,8 +249,19 @@ export function createConsoleApi(options: ConsoleOptions) {
   let network: Omit<TailscaleStatus,'dnsName'> = {state:'unknown'}
   let checkedAt = 0
   let pending: Promise<void> | undefined
-  function readNetwork() {
-    if (!options.network || Date.now() - checkedAt < 5000) return
+  let adapters: Awaited<ReturnType<typeof inspectAdapters>> = []
+  let inspectedAt = 0
+  async function readAdapters() {
+    adapters = await inspectAdapters(options)
+    inspectedAt = Date.now()
+    return adapters
+  }
+  function currentDiagram() {
+    return diagram(options,checkedAt && Date.now()-checkedAt < 90_000 ? network : {state:'unknown'},
+      Date.now()-inspectedAt < 90_000 ? adapters : [])
+  }
+  function readNetwork(force=false) {
+    if (!options.network || (!force && Date.now() - checkedAt < 5000)) return
     return pending ??= options.network().then(({state,version,serve,funnel,serveConflict,funnelConflict}) => {
       network = {state,version,serve,funnel,serveConflict,funnelConflict}
     }, () => {network = {state:'unknown'}}).finally(() => {checkedAt = Date.now(); pending = undefined})
@@ -237,13 +272,14 @@ export function createConsoleApi(options: ConsoleOptions) {
     const copyChallenge = bridge?.copyChallenge
     const remote = !!config.current.bridge?.private_origin
     return {
-      mode: snapshot?.current?.local || config.current.egolite.launch === 'start' ? 'local' : remote ? 'remote' : 'unknown',
+      mode: snapshot?.current?.local || config.current.egolite.launch === 'start' ? 'local' : remote ? 'remote' : bridge ? 'local' : 'unknown',
       privateGateway: remote,
       network: checkedAt && Date.now() - checkedAt < 90_000 ? network : {state:'unknown'},
       checkedAt: checkedAt || undefined,
       host: {
         connectorClaim: connector.view(), canCopy:!!copyChallenge, copyChallenge,
-        legacy: snapshot?.legacy, ...snapshot?.current, paired: !!snapshot?.current, online: bridge?.connected ?? runtime?.().web ?? false,
+        legacy: snapshot?.legacy, ...snapshot?.current, paired: !!snapshot?.current,
+        ...browserStatus(options),
         seen: bridge?.lastHeartbeat, pending: snapshot?.pending ?? [], issue: bridge?.blockReason,
       },
     }
@@ -262,16 +298,16 @@ export function createConsoleApi(options: ConsoleOptions) {
     return c.json(clean(await settings(config, store.recentSessions())))
   })
   app.get('/diagnostics', async c => {
-    if (!managedIssue(config, runtime?.().tunnelProcess)) await options.tunnel?.check(true)
-    await readNetwork()
-    return c.json(clean({ ...diagnostics(options), connections: connections() }))
+    await Promise.all([readNetwork(true),readAdapters(),
+      !managedIssue(config, runtime?.().tunnelProcess) && options.tunnel?.check(true)])
+    return c.json(clean({ ...diagnostics(options), topology:currentDiagram(), connections: connections() }))
   })
   const hostOptions = () => ({
     ...onboarding, config: config.current, configPath: config.configPath, envFile: config.envFile,
   })
   app.get('/hosts', async c => {
-    const [hosts] = await Promise.all([onboarding ? discoverHosts(hostOptions()) : [], readNetwork()])
-    return c.json(clean({available: !!onboarding, hosts, connections: options.network ? connections() : undefined}))
+    const [hosts] = await Promise.all([readAdapters(), readNetwork()])
+    return c.json(clean({available: !!onboarding, hosts, topology:onboarding ? currentDiagram() : undefined, connections: options.network ? connections() : undefined}))
   })
   app.post('/device/copy', async c => {
     const { device, challenge } = z.strictObject({
@@ -336,16 +372,20 @@ export function createConsoleApi(options: ConsoleOptions) {
     const live = runtime?.()
     const issue = managedIssue(config, live?.tunnelProcess)
     if (!issue) void options.tunnel?.check()
+    const recent = store.recentDelegations()
     const payload = {
-      ...system, setupComplete:engine.setupComplete, connections: clean(connections()), executor: system.connected, memory: system.memoryBytes, web: !!live?.web,
-      executorIssue: !system.connected && live?.blockReason ? hostNotices[live.blockReason] : undefined,
+      ...system, topology: clean(currentDiagram()), verificationLoop: clean(verificationLoop(store, recent)),
+      setupComplete:engine.setupComplete, connections: clean(connections()), executor: system.connected,
+      memory: system.memoryBytes, web: !!live?.web,
+      executorIssue: browserIssue(options) ?? (!system.connected && live?.blockReason ? hostNotices[live.blockReason] : undefined),
       tunnel: !issue && !!options.tunnel?.online, tunnelProcess: live?.tunnelProcess,
       tabs: live?.tabs, concurrency: live?.concurrency,
       activeSlots: live?.activeSlots, hostTabLimit: live?.hostTabLimit,
+      catalogServedAt:live?.catalogServedAt,
       pendingRestart: config.pendingRestart, browserRunning: live?.browserRunning, primaryLinked: live?.primaryLinked,
       todayZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       autostart: await autostart?.get().catch(() => null) ?? null,
-      tasks: store.recentDelegations().map(row => {
+      tasks: recent.map(row => {
         const item = clean(describe(row))
         return { ...item, title: item.title.slice(0, 160) }
       }),

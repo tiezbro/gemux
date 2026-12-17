@@ -11,7 +11,7 @@ const url = 'https://dev.example.ts.net:8443'
 const peer = { origin: url, ip: '100.64.0.3', nodeId: nonce() }
 const options = { url, token: nonce(), remote: true, nodeId: peer.nodeId }
 const posts: string[] = []
-let fault: 'challenge' | 'reply' | 'lost' | 'redirect' | 'denied' | undefined
+let fault: 'challenge' | 'reply' | 'lost' | 'redirect' | 'denied' | 'legacy' | undefined
 
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(() => { throw Error('unexpected DNS transport') }))
@@ -31,12 +31,13 @@ beforeEach(() => {
         expect(headers['x-gemux-auth']).toBe(sign(options.token, 'request:' + ticket, body!))
         if (fault === 'lost') return req.emit('error', Error('disconnected'))
       }
+      const legacy = !get && fault === 'legacy' && JSON.parse(body!).op === 'heartbeat'
       const denied = !get && fault === 'denied'
-      const raw = get ? ticket : denied ? '{"code":"BRIDGE_IN_USE"}' : '{"value":null}'
+      const raw = get ? ticket : legacy ? '{"code":"INVALID_REQUEST"}' : denied ? '{"code":"BRIDGE_IN_USE"}' : '{"value":null}'
       const domain = get ? 'challenge:' + headers['x-gemux-client'] : 'reply:' + ticket
       const bad = get ? fault === 'challenge' : fault === 'reply'
       receive(Object.assign(Readable.from([Buffer.from(raw)]), {
-        complete: true, statusCode: fault === 'redirect' ? 302 : denied ? 403 : 200,
+        complete: true, statusCode: fault === 'redirect' ? 302 : denied || legacy ? 403 : 200,
         headers: {
           'x-gemux-auth': bad ? nonce() : sign(options.token, domain, raw),
           'x-gemux-tab-limit': fault === 'denied' ? undefined : '1', location: 'https://elsewhere.example.test/',
@@ -115,4 +116,36 @@ it.each(['challenge', 'redirect', 'reply'] as const)('rejects an invalid %s with
   await expect(new BridgeClient(options).poll()).rejects.toMatchObject({ code: 'BRIDGE_AUTH' })
   expect(io.request).toHaveBeenCalledTimes(failure === 'reply' ? 2 : 1)
   expect(fetch).not.toHaveBeenCalled()
+})
+
+it('only falls back to blocked on a signed legacy handback refusal, never a work poll', async () => {
+  const client = new BridgeClient(options)
+  fault = 'legacy'
+  await client.heartbeat('handback')
+  const [{channel}] = posts.map(p=>JSON.parse(p))
+  expect(posts.map(p=>JSON.parse(p))).toEqual([
+    {op:'heartbeat',state:'handback',channel}, {op:'blocked',channel,reason:'EGO_SPACE_NOT_OWNED'},
+  ])
+  fault = 'denied'
+  await expect(client.heartbeat('handback')).rejects.toMatchObject({code:'BRIDGE_IN_USE'})
+  expect(posts).toHaveLength(3)
+})
+
+it('sends only status metadata on a heartbeat and never requests a clipboard with the resident poll', async () => {
+  const client = new BridgeClient(options)
+  const details = {browserVersion:'0.6.5.30',spaceName:'gemux',accountVerifiedAt:Date.now()}
+  await client.heartbeat('ready',{...details,privateField:'must not escape'} as typeof details)
+  await client.poll(7)
+  const [heartbeat,poll] = posts.map(p=>JSON.parse(p))
+  expect(heartbeat).toEqual({op:'heartbeat',state:'ready',channel:poll.channel,...details})
+  expect(poll).toEqual({op:'poll',channel:heartbeat.channel,tabLimit:7})
+})
+
+it('falls back to explicit polls alone for a ready legacy peer', async () => {
+  fault='legacy'
+  const client=new BridgeClient(options)
+  await client.heartbeat('ready')
+  expect(posts.map(p=>JSON.parse(p).op)).toEqual(['heartbeat'])
+  await client.poll(7)
+  expect(posts.map(p=>JSON.parse(p).op)).toEqual(['heartbeat','poll'])
 })

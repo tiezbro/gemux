@@ -6,7 +6,7 @@ export type LanSettings = NonNullable<Config['console']>
 export const assets = new Map<string, string>([
   ['index.html', 'text/html; charset=utf-8'], ['console.css', 'text/css; charset=utf-8'],
   ['gemux.png', 'image/png'],
-  ...['app.js', 'ui.js', 'settings.js', 'overview.js', 'connections.js', 'prompts.js']
+  ...['app.js', 'ui.js', 'settings.js', 'overview.js', 'connections.js', 'prompts.js', 'connector-copy.js']
     .map((name): [string, string] => [name, 'text/javascript; charset=utf-8']),
 ])
 
@@ -45,7 +45,9 @@ export function checkLocalConsole(req: IncomingMessage) {
 }
 
 function remoteConsole(req: IncomingMessage) {
-  if (req.url?.startsWith('/console-api/connector/')) return 404
+  // Browser delivery is independent of the loopback-only OS clipboard handlers.
+  if (req.url?.startsWith('/console-api/connector/') &&
+      !(req.method === 'POST' && req.url === '/console-api/connector/link')) return 404
   // Only the local administrator can interrupt a delegation.
   if (req.url?.startsWith('/console-api/tasks/') && req.method !== 'GET' && req.method !== 'HEAD') return 404
 }

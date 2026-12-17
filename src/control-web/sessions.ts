@@ -168,6 +168,19 @@ export function sessions(
     await next()
   })
   app.use(base + '/*', bodyLimit({ maxSize: 1024 * 1024, onError: c => c.json({ code: 'TOO_LARGE' }, 413) }))
+  // Only this explicit, authenticated POST can return the address. Never
+  // include it in session state, diagnostics, normal configuration or errors.
+  if (connector) {
+    app.post(base + '/connector/link', async c => {
+      const body = await c.req.json().catch(() => null)
+      if (typeof body?.origin !== 'string' || Object.keys(body).length !== 1) {
+        return c.json({ code: 'INVALID_REQUEST' }, 400)
+      }
+      if (!lookup(c)) return c.json({ code: 'UNAUTHORIZED' }, 401)
+      const link = connector.link(body.origin)
+      return link ? c.json({ link }) : c.json({ code: 'CONFIG_CONFLICT' }, 409)
+    })
+  }
   // These operations are never mounted on the LAN, even over TLS. A challenge
   // permits one confirmation on this session, for this configuration only.
   if (mode === 'loopback' && connector) {

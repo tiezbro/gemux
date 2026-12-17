@@ -833,3 +833,148 @@ it('reports the configured private console without exposing credentials or claim
   expect(JSON.stringify(report)).not.toContain(config.current.server.admin_token)
   expect(JSON.stringify(report)).not.toContain(config.current.server.mcp_secret)
 })
+
+it('reports an online Host without advertising execution during user control', async t => {
+  const { store, engine, config } = await openApi(t)
+  const { createConsoleApi, publicStatus } = await import('../src/control/console.js')
+  const { HostBridge } = await import('../src/browser/bridge.js')
+  const bridge = new HostBridge({ token: env.SOUTH, pages: store.pages })
+  Object.defineProperty(bridge, 'waitingForHandback', { value: true })
+  const options = { store, engine, config, bridge, runtime: () => ({ web: false, executor: false }) }
+  const api = createConsoleApi(options)
+  const read = async (path: string) => (await api.request(path)).json()
+  expect(publicStatus(options)).toMatchObject({ connected: false, waitingForHandback: true })
+  expect(await read('/overview')).toMatchObject({
+    executor: false, web: false, connections: { host: { online: true, waitingForHandback: true } },
+  })
+  const report = await read('/deployment')
+  expect(report).toMatchObject({ hostOnline: true, waitingForHandback: true })
+  expect(report.next).toContain('return_control_to_agent')
+  expect(report.next).not.toContain('check_browser_host')
+  const { checks } = await read('/diagnostics')
+  for (const id of ['web','executor']) expect(checks).toContainEqual(expect.objectContaining({
+    id, status: 'blocked', detail: expect.stringContaining('交还'),
+  }))
+})
+
+it('uses the same measured topology for checks, overview and deployment, independent from account and execution', async t => {
+  const { config, store, engine } = await openApi(t, source +
+    'bridge: { port: 8791, private_origin: "https://dev.demo.ts.net:8443" }\n')
+  const { createConsoleApi } = await import('../src/control/console.js')
+  const { HostBridge } = await import('../src/browser/bridge.js')
+  const { BridgeClient } = await import('../src/browser/bridge-client.js')
+  const bridge = new HostBridge({token:env.SOUTH, pages:store.pages})
+  const client = new BridgeClient({url:await bridge.listen({port:0}), token:env.SOUTH})
+  t.onTestFinished(()=>bridge.close())
+  const network = vi.fn(async () => ({state:'online' as const, serve:true}))
+  const api = createConsoleApi({config,store,engine,bridge,network,
+    runtime:()=>({web:bridge.connected,executor:bridge.connected})})
+  const read = async (path: string) => (await api.request(path)).json()
+  await client.heartbeat('login',{spaceName:'demo',browserVersion:'0.6.5.30'})
+  const d = await read('/diagnostics')
+  expect(d.connections.host).toMatchObject({online:true,state:'login',spaceName:'demo',browserVersion:'0.6.5.30'})
+  expect(d.connections.host).not.toHaveProperty('accountVerifiedAt')
+  expect(d.topology.browser).toContainEqual(expect.objectContaining({id:'google',status:'blocked'}))
+  expect(d.topology.developer).toContainEqual(expect.objectContaining({id:'agent',status:'blocked'}))
+  expect(d.topology.network).toContainEqual(expect.objectContaining({id:'route',status:'blocked'}))
+  expect((await read('/overview')).topology).toEqual(d.topology)
+  const report = await read('/deployment')
+  expect(report.topology).toEqual(d.topology)
+  expect(report.hostOnline).toBe(true)
+  expect(report.next).not.toContain('check_browser_host')
+  await read('/diagnostics')
+  expect(network).toHaveBeenCalledTimes(3)
+  const accountVerifiedAt=Date.now()
+  await client.heartbeat('ready',{spaceName:'demo',accountVerifiedAt})
+  await client.poll(7)
+  const live = await read('/overview')
+  expect(live.connections.host).toMatchObject({state:'ready',accountVerifiedAt,accountBound:true})
+  expect(live.topology.browser).toContainEqual(expect.objectContaining({id:'google',status:'ok'}))
+  expect(live.topology.gemini).toContainEqual(expect.objectContaining({id:'claim',status:'blocked'}))
+  await client.heartbeat('handback',{spaceName:'demo',accountVerifiedAt})
+  const controlled = await read('/overview')
+  expect(controlled.connections.host).toMatchObject({state:'handback',online:true,accountVerifiedAt})
+  expect(controlled.executor).toBe(false)
+  expect(controlled.topology.browser).toContainEqual(expect.objectContaining({
+    id:'google',status:'ok',detail:expect.stringContaining('接管前'),
+  }))
+  expect(controlled.topology.browser).toContainEqual(expect.objectContaining({id:'space',status:'ok'}))
+  await client.heartbeat('handback',{spaceName:'demo'})
+  const unknown = await read('/overview')
+  expect(unknown.topology.browser).toContainEqual(expect.objectContaining({id:'google',status:'off'}))
+  await client.heartbeat('account_mismatch',{spaceName:'demo',accountVerifiedAt})
+  expect((await read('/overview')).topology.browser).toContainEqual(expect.objectContaining({
+    id:'google',status:'blocked',detail:expect.stringContaining('不一致'),
+  }))
+})
+
+it('tracks live Agent and Gemini MCP listeners independently from client installation', async t => {
+  const {config,store,engine} = await openApi(t)
+  const {listenMcp} = await import('../src/mcp/server.js')
+  const {createConsoleApi} = await import('../src/control/console.js')
+  const listeners = await listenMcp({config:()=>config.current,host:engine,testLoopback:true})
+  t.onTestFinished(()=>listeners.close())
+  const api = createConsoleApi({config,store,engine,runtime:()=>({
+    northRunning:listeners.northRunning,southRunning:listeners.southRunning,
+  })})
+  const read = async () => (await (await api.request('/diagnostics')).json()).topology
+  const running = await read()
+  expect(running.developer).toContainEqual(expect.objectContaining({id:'mcp',status:'ok'}))
+  expect(running.developer).toContainEqual(expect.objectContaining({id:'agent',status:'blocked'}))
+  expect(running.gemini).toContainEqual(expect.objectContaining({id:'tools',status:'ok'}))
+  await listeners.close()
+  const stopped = await read()
+  expect(stopped.developer).toContainEqual(expect.objectContaining({id:'mcp',status:'off'}))
+  expect(stopped.gemini).toContainEqual(expect.objectContaining({id:'tools',status:'off'}))
+})
+
+it('manually rechecks HTTPS after a recent positive instead of serving the automatic probe cache', async t => {
+  const {config,store,engine} = await openApi(t,source+'bridge: {port: 8791, public_origin: https://service.example.test}\n')
+  const {TunnelHealth} = await import('../src/control/tunnel-health.js')
+  const {createConsoleApi} = await import('../src/control/console.js')
+  let reachable = true
+  const tunnel = new TunnelHealth(config.current, async url => {
+    if (reachable) tunnel.observe(url.pathname)
+    return true
+  })
+  t.onTestFinished(()=>tunnel.close())
+  const app = createConsoleApi({config,store,engine,tunnel})
+  await tunnel.check()
+  expect(tunnel.online).toBe(true)
+  reachable = false
+  const check = await (await app.request('/diagnostics')).json()
+  expect(check.topology.gemini).toContainEqual(expect.objectContaining({id:'https',status:'blocked'}))
+  expect(check.checks).toContainEqual(expect.objectContaining({id:'tunnel',status:'blocked'}))
+})
+
+it('separates catalog discovery, native claims, permissions and unbound device status', async t => {
+  const { config, store, engine, stateDir } = await openApi(t, source +
+    'bridge: {port: 8791, private_origin: "https://dev.demo.ts.net:8443"}\n')
+  const { createConsoleApi } = await import('../src/control/console.js')
+  const { HostBridge } = await import('../src/browser/bridge.js')
+  const { HostPairs } = await import('../src/browser/host-pairs.js')
+  const pairs = await HostPairs.open(stateDir)
+  const bridge = new HostBridge({token:env.SOUTH, pages:store.pages, pairs})
+  const candidate = { name:'mbp', version:'0.3.2', token:'1'.repeat(64), account:null }
+  const { id } = pairs.offer('peer', candidate)
+  bridge.changeDevice({action:'approve', id, previous:null})
+  pairs.offer('peer', {...candidate,activate:true})
+  const runtime = {primaryLinked:false, catalogServedAt:undefined as number | undefined}
+  const api = createConsoleApi({config,store,engine,bridge,runtime:()=>runtime})
+  const read = async (path = '/overview') => (await api.request(path)).json()
+  const first = await read()
+  expect(first.connections.host).toMatchObject({accountPending:true,accountBound:false})
+  expect(first.topology.gemini.find((r:{id:string})=>r.id==='link').status).toBe('blocked')
+  runtime.catalogServedAt = Date.now()
+  const catalog = await read()
+  expect(catalog.topology.gemini).toContainEqual(expect.objectContaining({id:'link',status:'ok'}))
+  expect(catalog.topology.gemini).toContainEqual(expect.objectContaining({id:'claim',status:'blocked'}))
+  expect(catalog.primaryLinked).toBe(false)
+  pairs.bindAccount(candidate.token,'2'.repeat(64))
+  runtime.primaryLinked=true
+  runtime.catalogServedAt=undefined
+  const active = await read()
+  expect(active.connections.host).toMatchObject({accountPending:false,accountBound:true})
+  expect(active.topology.gemini.slice(-2).every((r:{status:string})=>r.status==='ok')).toBe(true)
+  expect(await read('/deployment')).toMatchObject({operationPermissions:'unverified',primaryLinked:true,verified:false})
+})

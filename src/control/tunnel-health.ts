@@ -100,7 +100,7 @@ export class TunnelHealth {
   async check(manual = false) {
     if (!this.#site || this.#abort.signal.aborted) return
     if (this.#request) return this.#request
-    if (performance.now() - this.#checkedAt < (manual ? 10_000 : 30_000)) return
+    if (!manual && performance.now() - this.#checkedAt < 30_000) return
     const path = '/mcp/' + randomBytes(32).toString('hex')
     const attempt = this.#pending = { path, observed: false }
     const signal = AbortSignal.any([this.#abort.signal, AbortSignal.timeout(6_000)])

@@ -381,7 +381,13 @@ function run() {
       for (const key of Object.keys(releases)) rmSync(join(root, key), { recursive: true })
       unlinkSync(metadata)
     }
-    return { ...outcome, ...status, installed: !removing, applied: true, backup: saved }
+    // The service must not rewrite a client registration without a fresh preview.
+    const followUp = installing ? {
+      next: ['preview_existing_setup_before_agent_reload'],
+      hint: 'If OMP or Hermes was configured with --setup, repeat the same preview. For adapter=migrate, ' +
+        'review the new revision, apply it with --apply, then verify adapter=reuse before reloading the client.',
+    } : {}
+    return { ...outcome, ...status, installed: !removing, applied: true, backup: saved, ...followUp }
   } finally {
     rmdirSync(lock)
     if (!readdirSync(root).length) rmdirSync(root)

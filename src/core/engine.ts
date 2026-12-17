@@ -68,6 +68,7 @@ export interface TurnData {
   executor_hash: string
   requires_receipt?: boolean
   native_delivery?: boolean
+  nativeRead?: boolean
   claimed?: boolean
 }
 
@@ -982,6 +983,11 @@ export class Engine implements ToolHost {
     this.store.transaction(() => {
       if (operation_id) this.store.finishOperation(delegation_id, operation_id, { reply, event })
       if (name === 'claim_turn') this.updateTicket(job, 'running', { claimed: true })
+      if (name === 'batch_read' && ticket?.data.native_delivery && ticket.data.claimed &&
+          !ticket.data.nativeRead && Array.isArray(reply.items) &&
+          reply.items.some(item => typeof item.text === 'string' && !item.error)) {
+        this.updateTicket(job, ticket.status, { nativeRead: true })
+      }
       if (event && !job.control.signal.aborted) this.revoke(job, event === 'deliver' ? 'done' : 'failed')
     })
     if (!event) return reply

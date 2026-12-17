@@ -680,7 +680,7 @@ function advanced(u) {
       [button('关闭', u.close)])
     }, symbol('screen', 'cyan')),
     drill('运行预算', '执行时限、输出限制、快照保留', '查看', () => budgets(u), symbol('clock', 'violet')),
-    drill('初始化向导', '逐项核对主机、Gemini、Agent 和项目范围。', '打开', () => setup(u), symbol('wand', 'orange')),
+    drill('手动配置', '逐项核对主机、Gemini、Agent 和项目范围。', '打开', () => setup(u), symbol('wand', 'orange')),
     drill('恢复备份', '按时间选择已保存的配置版本。', u.cfg.backups.length + ' 份', backups, symbol('undo', 'neutral'))),
     panel('服务控制', '权限收回立即生效，放宽权限仅适用于新任务。', access(u, ['server'])))
 }

@@ -258,3 +258,54 @@ it('recovers interrupted activation without a second approval, rejects stale ret
   expect(count).toBe(2)
   expect(pairs.snapshot().pending).toEqual([])
 })
+
+it('requires the original account before replacing a bound device even with deferred pairing',async t=>{
+  const {pairRemote,readRemote}=await api()
+  const dir=await directory(t)
+  const pairs=await HostPairs.open(dir)
+  const account=hex()
+  const request=async(_peer:unknown,path:string,body:unknown)=>path==='/host/discover'
+    ? {...discovery,deferredAccount:true} : pairs.offer('owner',body)
+  const sleep=async()=>{
+    const {current,pending}=pairs.snapshot()
+    pairs.change({action:'approve',previous:current?.id??null,id:pending[0].id},()=>true)
+  }
+  const opts={remote:'auto',key:join(dir,'first'),account,event:vi.fn()}
+  await pairRemote(opts,{hosts,request,sleep})
+  const original=pairs.keyFor('owner')
+  const next={...opts,key:join(dir,'second'),account:null,verifyAccount:vi.fn(async()=>hex())}
+  await expect(pairRemote(next,{hosts,request,sleep})).rejects.toThrow('DEVICE_MISMATCH')
+  expect(pairs.keyFor('owner')).toBe(original)
+  expect(pairs.snapshot().pending).toEqual([])
+  next.verifyAccount.mockResolvedValue(account)
+  await pairRemote(next,{hosts,request,sleep})
+  expect(next.verifyAccount).toHaveBeenCalledTimes(2)
+  expect(pairs.keyFor('owner')).not.toBe(original)
+  expect((await readRemote(next.key,'auto')).account).toBe(account)
+})
+
+it('preserves the original device file and authenticates its immutable deferred pin',async t=>{
+  const {pairRemote,readRemote,saveRemoteAccount}=await api()
+  const dir=await directory(t)
+  const pairs=await HostPairs.open(dir)
+  const key=join(dir,'remote')
+  const request=async(_peer:unknown,path:string,body:unknown)=>path==='/host/discover'
+    ? {...discovery,deferredAccount:true} : pairs.offer('owner',body)
+  const sleep=async()=>{pairs.change({action:'approve',previous:null,id:pairs.snapshot().pending[0].id},()=>true)}
+  const verifyAccount=vi.fn()
+  await pairRemote({remote:'auto',key,account:null,event:vi.fn(),verifyAccount},{hosts,request,sleep})
+  expect(verifyAccount).not.toHaveBeenCalled()
+  const initial=await readFile(key,'utf8')
+  const device=await readRemote(key,'auto')
+  const pin=hex()
+  pairs.bindAccount(device.token,pin)
+  await saveRemoteAccount(key,device,pin)
+  await saveRemoteAccount(key,device,pin)
+  await expect(saveRemoteAccount(key,device,hex())).rejects.toThrow('DEVICE_MISMATCH')
+  expect((await readRemote(key,'auto')).account).toBe(pin)
+  expect(await readFile(key,'utf8')).toEqual(initial)
+  expect((await lstat(key+'.account')).mode&0o077).toBe(0)
+  const raw=await readFile(key+'.account','utf8')
+  await writeFile(key+'.account',raw.replace(pin,hex()))
+  await expect(readRemote(key,'auto')).rejects.toThrow('DEVICE_MISMATCH')
+})

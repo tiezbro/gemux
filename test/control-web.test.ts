@@ -230,6 +230,10 @@ async function privateFixture(t: TestContext) {
   const web = await openConsole({
     stateDir, status: () => ({ running: true }),
     api: new Hono().get('/private', c => c.json({ ok: true })).post('/change', c => c.json({ changed: true })),
+    connector: {
+      revision: () => 'fixture', copy: async () => false,
+      link: (site: string) => site === 'https://tools.example.test' ? site + '/mcp/' + 'a'.repeat(64) : undefined,
+    },
     privateGateway: {
       port: 0, origin, async host(req, res, identity) {
         calls.push([req.method, req.url, identity].join(' '))
@@ -267,10 +271,14 @@ async function privateFixture(t: TestContext) {
 it('keeps Serve sessions bound to the private origin, authenticated user and sending device', async t => {
   const { request, origin, code } = await privateFixture(t)
   const login = '/console-api/login'
+  const link = '/console-api/connector/link'
+  const target = { origin: 'https://tools.example.test' }
   const data = '/console-api/private'
   expect((await request('/?page=connect')).status).toBe(200)
   expect((await request(data)).status).toBe(401)
+  expect((await request(link, { origin }, target)).status).toBe(401)
   const pending = await authorization(await request(login, { origin }, initial))
+  expect((await request(link, { ...pending.headers, origin }, target)).status).toBe(401)
   expect(pending.state).toMatchObject({ mustChangePassword: true, authenticated: false })
   expect((await request(login, { origin }, { action: 'approve-setup', code, setupId: pending.state.setupId })).status).toBe(403)
   const owner = await authorization(await request(login, { origin }, { ...initial, password: code }))
@@ -279,6 +287,11 @@ it('keeps Serve sessions bound to the private origin, authenticated user and sen
   const { state, headers } = await authorization(changed)
   expect(state.authenticated).toBe(true)
   expect(state.localCopy).toBeUndefined()
+  expect((await request(link, headers)).status).toBe(404)
+  expect((await request(link, { cookie: headers.cookie, origin }, target)).status).toBe(403)
+  expect((await request(link, { ...headers, origin: 'https://untrusted.test' }, target)).status).toBe(403)
+  expect((await request(link, { ...headers, origin, [serveUser]: 'other' }, target)).status).toBe(401)
+  expect((await request(link, { ...headers, origin }, target)).status).toBe(200)
   expect((await request(data, headers)).status).toBe(200)
   expect((await request(data, { ...headers, [serveUser]: 'bob@example.test' })).status).toBe(401)
   expect((await request(data, { ...headers, 'x-forwarded-for': '100.64.0.9' })).status).toBe(401)
@@ -379,8 +392,9 @@ it('presents aggregate LAN status and permits real YAML edits only over authenti
   const local = await startConsole(options)
   await local.close()
   const lan = { bind: '127.0.0.1', subnet: '127.0.0.0/8', port, tls_port: tlsPort }
+  const { localConnector } = await import('../src/control-web/connector.js')
   const listener = await openConsole({
-    stateDir, lan, status: () => publicStatus(options), api: createConsoleApi(options),
+    stateDir, lan, status: () => publicStatus(options), api: createConsoleApi(options), connector: localConnector(config),
   })
   t.onTestFinished(() => listener.close())
   const code = (await readFile(codeFile, 'utf8')).trim()
@@ -396,6 +410,9 @@ it('presents aggregate LAN status and permits real YAML edits only over authenti
   }, body: JSON.stringify({ code }) })
   expect(blocked.status).toBe(404)
   expect(blocked.headers.get('set-cookie')).toBeNull()
+  expect((await fetch(plain + '/console-api/connector/link', { method: 'POST', headers: {
+    'content-type': 'application/json', origin: plain,
+  }, body: JSON.stringify({origin: plain}) })).status).toBe(404)
   const request = async (path: string, headers: Record<string, string> = {}, payload?: object) =>
     new Promise<{ status: number, cookie?: string, body: string }>((resolve, reject) => {
       const req = tlsRequest(origin + path, {
@@ -442,6 +459,8 @@ it('presents aggregate LAN status and permits real YAML edits only over authenti
   const headers = { cookie, 'x-gemux-csrf': csrf }
   expect((await request('/console-api/connector/prepare', headers, {})).status).toBe(404)
   expect((await request('/console-api/connector/copy', headers, {})).status).toBe(404)
+  // TLS may request a browser copy, but no address has been configured.
+  expect((await request('/console-api/connector/link', headers, {origin})).status).toBe(409)
   // A settings session on the LAN must not inherit the loopback admin's
   // authority to interrupt a delegation. This also must not reveal task IDs.
   const blockedCancel = await request('/console-api/tasks/job/cancel', headers, {})
@@ -492,7 +511,7 @@ it('keeps the combined north listener separate from both MCP credential domains 
   expect((await fetch(origin + '/api/health', { headers: auth })).status).toBe(200)
   expect((await fetch(origin + '/console-api/config', { headers: auth })).status).toBe(401)
   expect((await fetch(origin + '/?page=settings')).status).toBe(200)
-  for (const resource of ['console.css', 'app.js', 'ui.js', 'settings.js', 'overview.js', 'connections.js', 'gemux.png']) {
+  for (const resource of ['console.css', 'app.js', 'ui.js', 'settings.js', 'overview.js', 'connections.js', 'connector-copy.js', 'gemux.png']) {
     expect((await fetch(origin + '/' + resource)).status).toBe(200)
   }
   expect((await fetch(origin + '/console-api/%2e%2e/api/health')).status).toBe(401)
@@ -509,6 +528,16 @@ it('keeps the combined north listener separate from both MCP credential domains 
   const state = await login.json()
   expect(state.localCopy).toBe(true)
   const copyHeaders = { origin, cookie, 'x-gemux-csrf': state.csrf, 'content-type': 'application/json' }
+  const direct = (body: object) => fetch(origin + '/console-api/connector/link', {
+    method: 'POST', headers: copyHeaders, body: JSON.stringify(body),
+  })
+  const target = { origin:'https://stable.example.test' }
+  expect((await direct({})).status).toBe(400)
+  expect((await direct({origin:'https://changed.example.test'})).status).toBe(409)
+  const delivered = await direct(target)
+  expect(delivered.headers.get('cache-control')).toBe('no-store')
+  expect((await delivered.json()).link === target.origin + '/mcp/' + env.GEMUX_MCP_SECRET).toBe(true)
+  expect(clipboard).toEqual([])
   const post = async (step: string, data: object, headers: Record<string, string> = copyHeaders) => {
     const response = await fetch(origin + '/console-api/connector/' + step, {
       method: 'POST', headers, body: JSON.stringify(data),
@@ -552,6 +581,7 @@ it('keeps the combined north listener separate from both MCP credential domains 
   expect(await config.reload()).toBe(true)
   expect((await post('copy', { challenge: stale.challenge, confirmed: true })).status).toBe(409)
   expect((await post('prepare', {})).status).toBe(409)
+  expect((await direct(target)).status).toBe(409)
   expect(clipboard).toHaveLength(2)
   expect((await fetch(origin + '/console-api/config', { headers: { cookie } })).status).toBe(200)
   expect((await fetch(origin + '/api/health', { headers: { cookie } })).status).toBe(401)

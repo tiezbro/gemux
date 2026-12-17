@@ -1,5 +1,27 @@
 # gemux releases
 
+## v0.3.2 · 2026-12-17
+
+### 中文
+
+- **自动化配置**。将安装 Prompt 交给 Agent，检查两端环境、接入客户端、复核服务安装后的适配器路径，再用普通文本验证委派。登录、设备确认和 Google 授权由本人完成。
+- 连接页用四个状态灯汇总检查结果。点击图标查看异常，配对弹窗自动显示新请求及剩余时间，编辑中的表单保留现场。
+- 首次远程安装可先配对，后绑定账号。用户接管 Ego Lite 时 Host 维持心跳，暂停领取新任务。交还后核实账号再恢复。修复同一账号的多个页面入口导致反复交还的问题。
+- 在当前管理浏览器直接复制 MCP 链接。链接含密钥，请保护管理会话和剪贴板。工具发现、原生领取及 Google 操作权限分别核实。
+- 验证回路区分原会话收件与终端展示。宿主未提供展示回执时标记未核实。模型不可用时，上游接管仍可能产生用量。
+- 建议同时更新开发端和 Host。升级前备份两端的配置、凭据及状态，回退时恢复匹配的备份。
+
+### English
+
+- **Automated configuration.** Give your agent one prompt to check both computers, set up adapters, verify their paths after service installation and test delegation with plain text. You handle sign-in, device approval and Google permissions.
+- Four indicators summarize connection checks. Open a component for details. Pairing requests and countdowns refresh while the dialog stays open, without interrupting edits.
+- Pair a new remote device before signing in. Host stays online while you control Ego Lite and resumes work after verifying the account. Duplicate controls for the same Google account no longer trigger repeated handoffs.
+- Copy the secret MCP link in the current management browser. Protect its session and clipboard. Tool discovery, native claims and Google permissions are separate checks.
+- The verification loop distinguishes delivery to the original session from terminal display. Missing display evidence remains unverified. Upstream takeover can still consume tokens if the selected model is unavailable.
+- Upgrade both components together. Back up configuration, credentials and state on both machines and restore matching backups if rolling back.
+
+[中文配置指南](https://github.com/tiezbro/gemux/blob/v0.3.2/README.zh-CN.md#setup) · [Setup guide](https://github.com/tiezbro/gemux/tree/v0.3.2#setup)
+
 ## v0.3.1 · 2026-12-16
 
 ### 中文

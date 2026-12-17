@@ -73,7 +73,7 @@ function application(options: Settings, auth: Awaited<ReturnType<typeof openSess
   if (mode === 'loopback' && report) {
     app.get('/console-api/report', c => answerReport(c.env.incoming, report.config(), options.stateDir, report.read))
   }
-  sessions(app, mode, auth, options.status, loginUrl, mode === 'loopback' ? options.connector : undefined)
+  sessions(app, mode, auth, options.status, loginUrl, mode === 'lan' ? undefined : options.connector)
   if (mode !== 'lan') app.route('/console-api', options.api)
   return app
 }

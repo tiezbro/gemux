@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { answerListenerCheck } from '../hosts/listener-proof.js'
@@ -46,6 +47,7 @@ async function listen(
   if (!address || typeof address === 'string') throw new Error('Invalid HTTP address')
   const host = address.family === 'IPv6' ? '[' + address.address + ']' : address.address
   return {
+    get listening() { return http.listening },
     url: 'http://' + host + ':' + address.port,
     async close() {
       const closed = once(http, 'close')
@@ -61,6 +63,12 @@ export async function listenMcp(options: Options) {
   const { server } = config()
   const north = new Hono<{ Bindings: HttpBindings }>()
   const south = new Hono<{ Bindings: HttpBindings }>()
+  // Process-local evidence only. A catalog request proves neither who the
+  // connector is nor whether its user granted permission to call a tool.
+  let catalog: { scope: string; at: number } | undefined
+  const catalogScope = (cfg: Config) => createHash('sha256').update(JSON.stringify([
+    cfg.server.mcp_secret, cfg.server.app_mention, cfg.bridge?.public_origin, cfg.tunnel.public_url,
+  ])).digest('hex')
   const upstream = new Sessions('north', host, config)
   const downstream = new Sessions('south', host, config, options.nativeCall)
   north.route('/api', controls(config, host))
@@ -113,7 +121,16 @@ export async function listenMcp(options: Options) {
       if (c.req.raw.headers.has('authorization') || c.req.raw.headers.has('x-gemux-proof')) {
         return new Response(null, { status: 401 })
       }
-      return downstream.handle(c.req.raw, c.env.incoming, config().server.mcp_secret)
+      const current = config()
+      let listed = false
+      const reply = await downstream.handle(c.req.raw, c.env.incoming, current.server.mcp_secret, () => { listed = true })
+      if (listed && reply.status === 200) {
+        const scope = catalogScope(current)
+        c.env.outgoing.once('finish', () => {
+          if (c.env.outgoing.statusCode === 200 && scope === catalogScope(config())) catalog = { scope, at: Date.now() }
+        })
+      }
+      return reply
     }
     // In web mode a stale or unproven channel cannot fall back to a bearer.
     if (c.req.raw.headers.has('x-gemux-proof')) return new Response(null, { status: 401 })
@@ -144,6 +161,9 @@ export async function listenMcp(options: Options) {
     let stopping: Promise<void> | undefined
     return {
       southUrl: data.url + '/mcp/' + server.mcp_secret,
+      get catalogServedAt() { return catalog && catalog.scope === catalogScope(config()) ? catalog.at : undefined },
+      get northRunning() { return ready && control.listening },
+      get southRunning() { return ready && data.listening },
       northUrl: control.url + '/upstream/mcp',
       close() {
         ready = false

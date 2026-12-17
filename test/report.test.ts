@@ -28,7 +28,7 @@ it('only requests an authenticated deployment report from the matching local ser
   const service = createServer(async (req,res) => {
     log.push(JSON.stringify([req.url, req.headers]))
     const response = await answerReport(req, config, state, async () => ({
-      version: '0.3.1', managementUrl: config.bridge!.private_origin, hostOnline: true, remote: true,
+      version: '0.3.2', managementUrl: config.bridge!.private_origin, hostOnline: true, remote: true,
     }))
     res.writeHead(response.status, Object.fromEntries(response.headers))
     res.end(corrupt ? JSON.stringify({hostOnline:true, managementUrl:'https://invalid.example'}) : await response.text())
