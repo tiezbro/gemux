@@ -1,6 +1,6 @@
 # Operating gemux
 
-Use the [v0.3.2 downloads](https://github.com/tiezbro/gemux/releases/tag/v0.3.2) with this guide. Check `node dist/cli.js --help` and the Host's `--help` for the commands below. If you only have access to one machine, give the [browser prompt](../README.md#browser-prompt) to an agent on the other computer.
+Use the [v0.3.3 downloads](https://github.com/tiezbro/gemux/releases/tag/v0.3.3) with this guide. Check `node dist/cli.js --help` and the Host's `--help` for the commands below. If you only have access to one machine, give the [browser prompt](../README.md#browser-prompt) to an agent on the other computer.
 
 Use Git and Node.js 22.5+ on the development machine. The CLI enables SQLite when needed. For the Host scripts and Hermes, use a runtime that can import `node:sqlite` without a flag, such as Node.js 24. A standalone Host archive includes its own runtime. Start with a dedicated directory outside any working tree. Verify the release checksums before unpacking. From the unpacked portable directory, run the commands below. The npm package provides the same CLI as `gemux`.
 
@@ -26,6 +26,8 @@ node dist/cli.js --config "$home/gemux.yaml" --env-file "$home/credentials.env" 
 Open `http://127.0.0.1:8788` on the service host. Sign in as `admin`. For LAN management, configure an explicit private address and subnet in `console`. Place a trusted certificate and matching private key in `state/console-cert.pem` and `state/console-key.pem` before starting. Keep the key owner-only (0600). HTTP on the LAN serves the summary and the link to HTTPS. The northbound endpoint stays on loopback.
 
 ### First sign-in and password changes
+
+Choose English or Simplified Chinese on the sign-in page or under **Settings → General → Local preferences → Language**. The preference stays in this browser for this console origin. Apply or discard drafts before switching languages. Sign-out and session expiry return you to the sign-in page. Plain HTTP on the LAN still shows only a redacted summary.
 
 The initial password `888888` requests setup for a single browser. You must set a new password before you can access configuration, tasks or connectors. Confirm the device ID shown in **your own browser** from the service account on the server. The command below uses the same state directory as the first-run example. Adjust it if you used a different `--state-dir`.
 

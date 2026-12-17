@@ -7,10 +7,10 @@
 <p align="center"><strong>Gemini Multiplexer</strong></p>
 
 <p align="center">
-  <a href="https://github.com/tiezbro/gemux/releases/tag/v0.3.2"><img alt="gemux v0.3.2" src="https://img.shields.io/badge/gemux-v0.3.2-0969da?style=flat-square"></a>
+  <a href="https://github.com/tiezbro/gemux/releases/tag/v0.3.3"><img alt="gemux v0.3.3" src="https://img.shields.io/badge/gemux-v0.3.3-0969da?style=flat-square"></a>
   <a href="./LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-blue?style=flat-square"></a>
   <a href="./package.json"><img alt="Node.js 22.5.0 或更高" src="https://img.shields.io/badge/Node.js-%3E%3D22.5.0-339933?style=flat-square"></a>
-  <a href="https://github.com/tiezbro/gemux/blob/v0.3.2/src/mcp/contracts.ts"><img alt="MCP 2025-11-25" src="https://img.shields.io/badge/MCP-2025--11--25-6754bf?style=flat-square"></a>
+  <a href="https://github.com/tiezbro/gemux/blob/v0.3.3/src/mcp/contracts.ts"><img alt="MCP 2025-11-25" src="https://img.shields.io/badge/MCP-2025--11--25-6754bf?style=flat-square"></a>
   <a href="https://github.com/tiezbro/gemux/actions/workflows/ci.yml"><img alt="持续集成" src="https://github.com/tiezbro/gemux/actions/workflows/ci.yml/badge.svg?branch=main"></a>
 </p>
 
@@ -24,17 +24,17 @@
 
 <sub>感谢 <a href="https://github.com/DicSeek/gemlatch">GemLatch</a> 团队。使用这个项目的经历给了我们最初的灵感。</sub>
 
-**v0.3.2 · 把[安装 Prompt](#install-prompt) 交给 Agent，自动配置开发机与浏览器电脑。** Agent 检查环境、复用已有设置、配置适配器和获准的网络入口，最后交付后台链接与验证结果。首次远程安装先配对。需要登录时，你可以一次接管 Ego Lite，完成 Google 登录、应用关联和权限核对，交还后 Host 自动绑定并恢复。
+**v0.3.3 · 把[安装 Prompt](#install-prompt) 交给 Agent，自动配置开发机与浏览器电脑。** Agent 检查环境、复用已有设置、配置适配器和获准的网络入口，最后交付后台链接与验证结果。首次远程安装先配对。需要登录时，你可以一次接管 Ego Lite，完成 Google 登录、应用关联和权限核对，交还后 Host 自动绑定并恢复。
 
 新安装默认使用自动委派。支持的 Agent 会把普通新文本和授权范围内的任务内容交给 Gemini Web。升级保留已有委派行为。
 
 例如，你在笔记本上远程使用 Linux 主机里的 OMP。把 gemux 装在 Linux 主机，把 gemux Host 装在笔记本，Gemini 就能继续用笔记本上的登录状态。代码、工具执行和原会话都留在开发机。
 
-[**复制安装 Prompt 给 Agent**](#install-prompt)　·　[选择本机或远程配置](#setup)　·　[v0.3.2 发行包](https://github.com/tiezbro/gemux/releases/tag/v0.3.2)
+[**复制安装 Prompt 给 Agent**](#install-prompt)　·　[选择本机或远程配置](#setup)　·　[v0.3.3 发行包](https://github.com/tiezbro/gemux/releases/tag/v0.3.3)
 
 [![连接页展示开发机、Tailscale 私网、浏览器设备、Gemini Web 和四张配置卡片](./assets/readme/connections.png)](./assets/readme/connections.png)
 
-*远程配置示例。本文截图来自 v0.3.2 后台，使用隔离的演示数据，不能作为生产环境的验收记录。点击图片查看原图。*
+*远程配置示例。本文截图来自 v0.3.3 后台，使用隔离的演示数据，不能作为生产环境的验收记录。点击图片查看原图。*
 
 <a name="how"></a>
 
@@ -43,6 +43,7 @@
 | 能力 | 用起来有什么不同 |
 | --- | --- |
 | **自动化配置** | 把一份安装 Prompt 交给 Agent，它会检查两端环境、安装缺失组件、配置适配器和获准的网络映射，并在原会话交付后台链接与验证报告。你亲自完成登录、设备确认和应用授权。 |
+| **双语后台** | 登录前即可选择简体中文或英文。浏览器会记住选择，退出后返回登录页。 |
 | **同机直连，跨网自动发现** | 远程 Host 通过 Tailscale 发现开发机，确认设备后自动重连。只向公网开放 Gemini MCP，管理后台保留在私网。 |
 | **换浏览器电脑，保留对话** | 新机激活后旧机失去领取资格。继续使用原 Google 账号和原应用，下一次委派前重新核对聊天。 |
 | **Gemini 优先开发** | 从看代码、改文件到验收交付，Gemini 先做完自己能做的部分。只差一步真机验证，原 Agent 就只接那一步。 |
@@ -193,13 +194,17 @@ Gemini 领取任务时能看到本轮实际可用的能力。你只授权阅读�
 | 后台浏览器 | 专属配置档保留登录。分别设置业务标签和并发上限，保护正在运行、等待确认或带草稿的页面。 |
 | 配置与记录 | 静态参数只写入 `gemux.yaml`。SQLite 保存会话绑定、任务、快照和操作记录。配置变更可预览、备份和回退。 |
 
-[工具参数定义](https://github.com/tiezbro/gemux/blob/v0.3.2/src/mcp/contracts.ts) · [配置示例](./gemux.example.yaml) · [安全边界](./SECURITY.md)
+[工具参数定义](https://github.com/tiezbro/gemux/blob/v0.3.3/src/mcp/contracts.ts) · [配置示例](./gemux.example.yaml) · [安全边界](./SECURITY.md)
 
 <a name="console"></a>
 
 ## 管理后台
 
-打开[本机后台](http://127.0.0.1:8788/)，或使用开发机的私有 Serve 地址。「概览」按原会话显示任务、分支和进度。点击任务可以检查已完成步骤、文件修改及待接手事项。关闭管理页后，gemux 和 Host 仍可继续工作。
+打开[本机后台](http://127.0.0.1:8788/)，或使用开发机的私有 Serve 地址。登录页和「设置 → 常用设置 → 本机偏好 → 界面语言」都可以切换简体中文和英文。当前浏览器会记住选择，退出后直接返回登录页。
+
+[![登录 gemux 并选择界面语言](./assets/readme/login.png)](./assets/readme/login.png)
+
+「概览」按原会话显示任务、分支和进度。点击任务可以检查已完成步骤、文件修改及待接手事项。关闭管理页后，gemux 和 Host 仍可继续工作。
 
 [![概览中的并发任务、工作树分支及原会话交付状态](./assets/readme/overview.png)](./assets/readme/overview.png)
 
@@ -244,13 +249,13 @@ Gemini 领取任务时能看到本轮实际可用的能力。你只授权阅读�
 准备 Git、Node.js 22.5.0 或更高版本和一个可信的临时 Git 工作树。推荐使用 Node.js 24，尤其是使用 Hermes 或直接运行 Host 源码时。独立 Host 包自带 Node。
 
 ```sh
-npm install --global @tiezbro/gemux@0.3.2
+npm install --global @tiezbro/gemux@0.3.3
 gemux --version
 gemux --self-test
 gemux --network-plan
 ```
 
-本机自检使用模拟执行者。最后一条命令只读取 Tailscale 状态并给出入口建议。也可从 [GitHub Release](https://github.com/tiezbro/gemux/releases/tag/v0.3.2) 下载含运行依赖的便携包，解压前核对 `SHA256SUMS`。已有安装请先备份配置、凭据和状态目录，按[升级指南](./examples/operations.md#user-service)保留密码和配对。
+本机自检使用模拟执行者。最后一条命令只读取 Tailscale 状态并给出入口建议。也可从 [GitHub Release](https://github.com/tiezbro/gemux/releases/tag/v0.3.3) 下载含运行依赖的便携包，解压前核对 `SHA256SUMS`。已有安装请先备份配置、凭据和状态目录，按[升级指南](./examples/operations.md#user-service)保留密码和配对。
 
 ### 2. 规划网络，再启动服务
 
@@ -308,7 +313,7 @@ OMP 和 Hermes 可以设置 `policy_source: host` 继承当前 Git 工作树的�
 
 ### 4. 在浏览器电脑安装 Host
 
-安装 [Ego Lite](https://lite.ego.app/)，完成首次引导并核实 `ego-browser` 可用。从 [v0.3.2 下载页](https://github.com/tiezbro/gemux/releases/tag/v0.3.2) 选择浏览器电脑对应的 `gemux-host-0.3.2-系统-架构.tar.gz`。macOS 选 `darwin`，Linux 选 `linux`，再按处理器选 `arm64` 或 `x64`。核对 `SHA256SUMS`，解压到长期保留的目录，进入该目录。
+安装 [Ego Lite](https://lite.ego.app/)，完成首次引导并核实 `ego-browser` 可用。从 [v0.3.3 下载页](https://github.com/tiezbro/gemux/releases/tag/v0.3.3) 选择浏览器电脑对应的 `gemux-host-0.3.3-系统-架构.tar.gz`。macOS 选 `darwin`，Linux 选 `linux`，再按处理器选 `arm64` 或 `x64`。核对 `SHA256SUMS`，解压到长期保留的目录，进入该目录。
 
 **本机直连**使用开发机已有的本机密钥。
 
@@ -413,7 +418,7 @@ pnpm build
 pnpm smoke
 ```
 
-[自修测试](https://github.com/tiezbro/gemux/blob/v0.3.2/test/gatekeeper-loop.test.ts)把 `40` 故意改成错误的 `41`。测试报错后，原请求继续等待。拿旧指纹重试会被拒绝。执行者重读文件，修到 `42`，复验通过才交付。一条委派跑完两轮检查。
+[自修测试](https://github.com/tiezbro/gemux/blob/v0.3.3/test/gatekeeper-loop.test.ts)把 `40` 故意改成错误的 `41`。测试报错后，原请求继续等待。拿旧指纹重试会被拒绝。执行者重读文件，修到 `42`，复验通过才交付。一条委派跑完两轮检查。
 
 </details>
 
@@ -426,7 +431,7 @@ pnpm smoke
 把整段复制给能操作开发机的 Agent。请指定获准的客户端和临时测试项目。若已授权宿主权限继承，可对 OMP 或 Hermes 使用自动配置。无需提供任何密钥。
 
 ```text
-请判断我使用本机还是远程 Ego Lite，在开发机安装并配置 gemux v0.3.2，完成第一份只读委派。
+请判断我使用本机还是远程 Ego Lite，在开发机安装并配置 gemux v0.3.3，完成第一份只读委派。
 官方仓库 https://github.com/tiezbro/gemux
 
 先展示并持续更新执行计划，使用原生计划或 Markdown 清单。依次核对环境、安装、网络、
@@ -456,7 +461,7 @@ pnpm smoke
    仅执行明确获准的网络变更。按需运行
    gemux --network-apply private --config FILE --state-dir DIR/state --env-file FILE。
    private 用于私有 Serve。只需 Funnel 时用 public，两者均需要且获准时用 both。
-   核实映射，仅公开 Gemini MCP。可访问后在我的电脑上打开后台，引导我首登改密。
+   核实映射，仅公开 Gemini MCP。可访问后在我的电脑上打开后台，引导我在登录页选择语言并完成首次登录和改密。
    用实际管理地址加 /?page=connect&setup=1&focus=agent，随后将 focus 切换到
    network、host、browser、gemini、verify。无法操作浏览器时给出可点击链接。
 

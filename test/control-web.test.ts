@@ -511,7 +511,7 @@ it('keeps the combined north listener separate from both MCP credential domains 
   expect((await fetch(origin + '/api/health', { headers: auth })).status).toBe(200)
   expect((await fetch(origin + '/console-api/config', { headers: auth })).status).toBe(401)
   expect((await fetch(origin + '/?page=settings')).status).toBe(200)
-  for (const resource of ['console.css', 'app.js', 'ui.js', 'settings.js', 'overview.js', 'connections.js', 'connector-copy.js', 'gemux.png']) {
+  for (const resource of ['console.css', 'app.js', 'i18n.js', 'status.js', 'ui.js', 'settings.js', 'overview.js', 'connections.js', 'connector-copy.js', 'gemux.png']) {
     expect((await fetch(origin + '/' + resource)).status).toBe(200)
   }
   expect((await fetch(origin + '/console-api/%2e%2e/api/health')).status).toBe(401)

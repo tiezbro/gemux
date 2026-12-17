@@ -1,16 +1,20 @@
+import { t, locale, languagePicker } from './i18n.js'
 import { el, div, span, button, round, note, icon, info } from './ui.js'
 import { settings, configPreview, edit, getValue } from './settings.js'
 import { overview, matchingTasks } from './overview.js'
 import { connections, readClients, focusSetup } from './connections.js'
 
+document.documentElement.lang = locale
+document.querySelector('.skip').textContent = t('跳至主内容', 'Skip to content')
+document.querySelector('#main p').textContent = t('正在读取服务状态…', 'Checking service status…')
 const root = document.querySelector('#root')
 const logo = root.querySelector('.brand img')
 const sheet = document.querySelector('#sheet')
 const toast = document.querySelector('#toast')
 const pages = {
-  overview: ['概览', 'home', overview],
-  connect: ['连接', 'plug', connections],
-  settings: ['设置', 'settings', settings],
+  overview: [t('概览', 'Overview'), 'home', overview],
+  connect: [t('连接', 'Connections'), 'plug', connections],
+  settings: [t('设置', 'Settings'), 'settings', settings],
 }
 const modes = matchMedia('(prefers-color-scheme: dark)')
 const compact = matchMedia('(max-width: 1039px)')
@@ -19,7 +23,7 @@ const state = {
   session: {}, edits: new Map(), selected: null, detail: null, data: null, cfg: null,
   hostSnapshot: null, clientLookup: null,
   ready: false, offline: false, busy: false, lastUpdated: 0,
-  dialog, close, render, request, load, notify, login, changePassword: () => accountDialog(true), navigate,
+  dialog, close, render, request, load, notify, login, changePassword: () => accountForm(true), navigate,
   run, help, choose, toggleTheme, preview: () => configPreview(state),
 }
 const u = state
@@ -124,7 +128,7 @@ function dialog(title, content, actions = [], options = {}) {
   }
   sheet.className = options.wide ? 'wide' : ''
   const heading = el('h2', { id: 'sheet-title' }, title)
-  sheet.replaceChildren(div('between modal-head', heading, round('关闭', dismiss, 'close')),
+  sheet.replaceChildren(div('between modal-head', heading, round(t('关闭', 'Close'), dismiss, 'close')),
     div('modal-body', content, el('p', { role: 'alert', id: 'dialog-error', hidden: true })),
     actions.length ? div('modal-foot', actions) : '')
   if (!sheet.open) sheet.showModal()
@@ -167,44 +171,44 @@ sheet.addEventListener('click', event => {
 })
 function help(title, text, pairs = []) {
   dialog(title, [el('p', {}, text), div('inset', pairs.map(([k, value]) => info(k, value)))],
-    [button('知道了', close, null, 'btn main')])
+    [button(t('知道了', 'Got it'), close, null, 'btn main')])
 }
 
 const messages = {
-  UNAUTHORIZED: '登录已过期，请重新登录。',
-  INVALID_LOGIN: '账号或密码不正确，请重试。',
-  WRONG_PASSWORD: '当前密码不正确，请重试。',
-  INVALID_PASSWORD: '请输入 8 至 128 个字符的新密码，不能只含空格或使用初始密码。',
-  PASSWORD_UNCHANGED: '新密码不能与当前密码相同。',
-  SETUP_PENDING: '请先在服务主机上确认当前浏览器。',
-  FORBIDDEN: '当前连接没有操作权限，请检查来源和登录状态。',
-  NOT_FOUND: '记录已失效，请重新读取。',
-  INVALID_CONFIG: '配置未通过校验，请检查数值、目录和依赖关系。',
-  INVALID_WEB_PREFERENCES: '请选择受支持的 Task 模型。',
-  STAGE_BUSY: '仍有在途或待核实的工作。请先查看任务状态，再更换设备。',
-  PAIRING_CHANGED: '配对请求已过期或目标发生变化。请刷新设备。',
-  NO_REMOTE_HOST: '服务主机尚未启用私有设备通道。',
-  CONFIG_CONFLICT: '配置与预览不符。请重新读取，并核对是否已有更新或同名配置。',
-  STALE_CONFIG: '配置版本已变化。请重新读取后再编辑。',
-  UNSUPPORTED_EDIT: '不允许此项修改，请核对主机已批准的目录或预设。',
-  INVALID_ROOT: '请使用真实存在且已授权的绝对路径。',
-  INVALID_CHANGE: '所选配置不允许在这里修改。',
-  RATE_LIMITED: '操作过于频繁，请稍后再试。',
-  UNCONFIRMED: '未收到写入结果。请先重新读取并核对状态，再决定是否重试。',
-  ONBOARDING_UNAVAILABLE: '此服务未启用客户端配置管理。',
-  INVALID_AGENT: '此 Agent 没有匹配的原生适配器，请核对主机登记。',
-  UNSAFE_HOST_PATH: '客户端配置目录不可用，请核对受信主机上的实际路径。',
-  AUTOSTART_UNCONFIRMED: '宿主尚未确认自动启动设置，请重新检查。',
-  CONNECTOR_COPY_FAILED: '写入失败，请检查浏览器电脑的剪贴板权限，或使用一次性领取命令。',
-  CONNECTOR_UNCONFIRMED: '未收到复制回执。请在浏览器电脑核实结果，避免重复复制。',
-  CONNECTOR_UNAVAILABLE: '设备或请求已变化，请刷新后重新核对。',
-  NETWORK: '无法连接控制台。请检查服务状态。',
+  UNAUTHORIZED: t('登录已过期，请重新登录。', 'Your session expired. Sign in again.'),
+  INVALID_LOGIN: t('账号或密码不正确，请重试。', 'Incorrect username or password. Try again.'),
+  WRONG_PASSWORD: t('当前密码不正确，请重试。', 'Incorrect current password. Try again.'),
+  INVALID_PASSWORD: t('请输入 8 至 128 个字符的新密码，不能只含空格或使用初始密码。', 'Use 8–128 characters. Choose a password other than the initial one and include a non-space character.'),
+  PASSWORD_UNCHANGED: t('新密码不能与当前密码相同。', 'Choose a different password.'),
+  SETUP_PENDING: t('请先在服务主机上确认当前浏览器。', 'Approve this browser on the service host first.'),
+  FORBIDDEN: t('当前连接没有操作权限，请检查来源和登录状态。', 'Access denied. Check the origin and your session.'),
+  NOT_FOUND: t('记录已失效，请重新读取。', 'This record expired. Refresh to continue.'),
+  INVALID_CONFIG: t('配置未通过校验，请检查数值、目录和依赖关系。', 'Invalid configuration. Check values, directories and dependencies.'),
+  INVALID_WEB_PREFERENCES: t('请选择受支持的 Task 模型。', 'Select a supported Task model.'),
+  STAGE_BUSY: t('仍有在途或待核实的工作。请先查看任务状态，再更换设备。', 'Work is still active or awaiting verification. Check tasks before changing devices.'),
+  PAIRING_CHANGED: t('配对请求已过期或目标发生变化。请刷新设备。', 'The pairing request expired or the target changed. Refresh devices.'),
+  NO_REMOTE_HOST: t('服务主机尚未启用私有设备通道。', 'The private device channel is disabled on the service host.'),
+  CONFIG_CONFLICT: t('配置与预览不符。请重新读取，并核对是否已有更新或同名配置。', 'Configuration differs from the preview. Refresh and check for updates or duplicate names.'),
+  STALE_CONFIG: t('配置版本已变化。请重新读取后再编辑。', 'Configuration changed. Refresh before editing.'),
+  UNSUPPORTED_EDIT: t('不允许此项修改，请核对主机已批准的目录或预设。', 'Change denied. Check the approved directories or presets.'),
+  INVALID_ROOT: t('请使用真实存在且已授权的绝对路径。', 'Enter an existing, authorized absolute path.'),
+  INVALID_CHANGE: t('所选配置不允许在这里修改。', 'You cannot change this setting here.'),
+  RATE_LIMITED: t('操作过于频繁，请稍后再试。', 'Too many requests. Try again later.'),
+  UNCONFIRMED: t('未收到写入结果。请先重新读取并核对状态，再决定是否重试。', 'Write status unknown. Refresh and verify before retrying.'),
+  ONBOARDING_UNAVAILABLE: t('此服务未启用客户端配置管理。', 'Client configuration management is disabled.'),
+  INVALID_AGENT: t('此 Agent 没有匹配的原生适配器，请核对主机登记。', 'No native adapter for this agent. Check the host registration.'),
+  UNSAFE_HOST_PATH: t('客户端配置目录不可用，请核对受信主机上的实际路径。', 'Client configuration directory unavailable. Verify the path on the trusted host.'),
+  AUTOSTART_UNCONFIRMED: t('宿主尚未确认自动启动设置，请重新检查。', 'The host has yet to confirm the startup setting. Check again.'),
+  CONNECTOR_COPY_FAILED: t('写入失败，请检查浏览器电脑的剪贴板权限，或使用一次性领取命令。', 'Copy failed. Check clipboard permissions on the browser device or use the one-time command.'),
+  CONNECTOR_UNCONFIRMED: t('未收到复制回执。请在浏览器电脑核实结果，避免重复复制。', 'Copy unconfirmed. Check the browser device before copying again.'),
+  CONNECTOR_UNAVAILABLE: t('设备或请求已变化，请刷新后重新核对。', 'The device or request changed. Refresh and check again.'),
+  NETWORK: t('无法连接控制台。请检查服务状态。', 'Cannot reach the console. Check the service.'),
 }
 function failure(error) {
   const code = error instanceof ApiError ? error.code : 'NETWORK'
-  const text = messages[code] || '未能完成操作，请核对当前设置。'
+  const text = messages[code] || t('未能完成操作，请核对当前设置。', 'Operation failed. Check your settings.')
   const detail = code !== 'NETWORK' ? text + ' (' + code + ')' : text
-  const line = sheet.querySelector('#dialog-error')
+  const line = sheet.querySelector('#dialog-error') || root.querySelector('#login-error')
   if (line) {
     line.textContent = detail
     line.hidden = false
@@ -262,6 +266,7 @@ function clearSession() {
   sessionVersion++
   reading = false
   close()
+  u.setupTasks = null
   u.data = null
   u.cfg = null
   u.session = { ...u.session, authenticated: false, csrf: undefined, mustChangePassword: false, setupId: undefined }
@@ -278,6 +283,8 @@ function clearSession() {
   u.selected = null
   u.detail = null
   u.stale = false
+  clearTimeout(approvalTimer)
+  toast.hidden = true
   previousAttention.clear()
 }
 async function run(operation) {
@@ -305,16 +312,16 @@ function login() {
         target = url.href
       }
     } catch { /* No TLS listener configured. */ }
-    const link = target && el('a', { class: 'btn main', href: target, rel: 'noreferrer' }, '打开安全管理页', icon('arrow'))
-    dialog('安全管理入口', [
-      el('p', {}, '当前内网页面仅展示脱敏状态。修改参数或查看任务详情，请通过 HTTPS 或服务主机的本机地址登录。'),
-      note('请先核实服务地址和证书。请勿在普通 HTTP 内网页面输入密码。'),
-      target && info('安全管理', new URL(target).origin),
-      info('本机管理', 'http://127.0.0.1:8788/'),
-    ], [button('关闭', close), link])
+    const link = target && el('a', { class: 'btn main', href: target, rel: 'noreferrer' }, t('打开安全管理页', 'Open secure console'), icon('arrow'))
+    dialog(t('安全管理入口', 'Secure access'), [
+      el('p', {}, t('当前内网页面仅展示脱敏状态。修改参数或查看任务详情，请通过 HTTPS 或服务主机的本机地址登录。', 'This LAN page only shows redacted status. Sign in via HTTPS or locally on the service host to edit settings or view tasks.')),
+      note(t('请先核实服务地址和证书。请勿在普通 HTTP 内网页面输入密码。', 'Verify the address and certificate. Never enter a password over plain HTTP on the LAN.')),
+      target && info(t('安全管理', 'Secure console'), new URL(target).origin),
+      info(t('本机管理', 'Local console'), 'http://127.0.0.1:8788/'),
+    ], [button(t('关闭', 'Close'), close), link])
     return
   }
-  accountDialog(false)
+  render()
 }
 
 function passwordField(name, label, autofocus = false) {
@@ -322,32 +329,33 @@ function passwordField(name, label, autofocus = false) {
   const input = el('input', { id, name, type: 'password', required: true, autofocus,
     autocomplete: name === 'currentPassword' ? 'current-password' : 'new-password',
     spellcheck: 'false', autocapitalize: 'none' })
-  const toggle = button('显示', () => {
+  const toggle = button(t('显示', 'Show'), () => {
     const hidden = input.type === 'password'
     input.type = hidden ? 'text' : 'password'
-    toggle.textContent = hidden ? '隐藏' : '显示'
-    toggle.setAttribute('aria-label', toggle.textContent + label)
-  }, null, 'link', { 'aria-label': '显示' + label, 'aria-controls': id })
+    toggle.textContent = hidden ? t('隐藏', 'Hide') : t('显示', 'Show')
+    toggle.setAttribute('aria-label', toggle.textContent + t('', ' ') + label)
+  }, null, 'link', { 'aria-label': t('显示', 'Show') + t('', ' ') + label, 'aria-controls': id })
   return div('field', el('label', { class: 'label', for: id }, label), div('password-entry', input, toggle))
 }
 
-function accountDialog(change) {
+function accountForm(change) {
   const initial = !!u.session.mustChangePassword
-  const title = initial ? '设置管理员密码' : change ? '修改密码' : '登录 gemux'
+  const title = initial ? t('设置管理员密码', 'Set administrator password') : t('修改密码', 'Change password')
   const cancel = initial ? signOut : close
-  const submit = el('button', { form: 'account', class: 'btn main', type: 'submit' }, change ? '保存密码' : '登录')
+  const submit = el('button', { form: 'account', class: 'btn main', type: 'submit' }, change ? t('保存密码', 'Save password') : t('登录', 'Sign in'))
   const form = el('form', { id: 'account', method: 'post' },
-    el('label', { class: change ? 'sr-only' : 'field' }, span('label', '账号'),
+    el('label', { class: change ? 'sr-only' : 'field' }, span('label', t('账号', 'Username')),
       el('input', { name: 'username', value: 'admin', autocomplete: 'username', readonly: true, tabindex: '-1' })),
-    change && note(initial ? '首次登录必须为 admin 设置新密码，保存后才能管理服务。'
-      : '保存后，其他浏览器需要重新登录。'),
-    !initial && passwordField('currentPassword', change ? '当前密码' : '密码', true),
-    change && passwordField('newPassword', '新密码', initial),
-    change && passwordField('confirmation', '确认新密码'),
-    change ? note('请输入 8 至 128 个字符。')
-      : note('首次设置可用 888888 申请确认。核实当前浏览器后，必须设置新密码才能管理服务。'))
+    change && note(initial ? t('首次登录必须为 admin 设置新密码，保存后才能管理服务。', 'Set a new password for admin before managing this service.')
+      : t('保存后，其他浏览器需要重新登录。', 'Other browsers will need to sign in again.')),
+    !initial && passwordField('currentPassword', change ? t('当前密码', 'Current password') : t('密码', 'Password'), true),
+    change && passwordField('newPassword', t('新密码', 'New password'), initial),
+    change && passwordField('confirmation', t('确认新密码', 'Confirm new password')),
+    change ? note(t('请输入 8 至 128 个字符。', 'Enter 8–128 characters.'))
+      : note(t('首次设置可用 888888 申请确认。核实当前浏览器后，必须设置新密码才能管理服务。', 'First time here? Use 888888 to request approval. After verifying this browser, set a new password.')))
+  const accountError = () => change ? sheet.querySelector('#dialog-error') : root.querySelector('#login-error')
   const errorAt = (input, message) => {
-    const alert = sheet.querySelector('#dialog-error')
+    const alert = accountError()
     alert.textContent = message
     alert.hidden = false
     input.setAttribute('aria-invalid', 'true')
@@ -358,7 +366,7 @@ function accountDialog(change) {
   form.addEventListener('submit', event => {
     event.preventDefault()
     if (u.busy) return
-    sheet.querySelector('#dialog-error').hidden = true
+    accountError().hidden = true
     for (const input of form.querySelectorAll('[aria-invalid]')) {
       input.removeAttribute('aria-invalid')
       input.removeAttribute('aria-describedby')
@@ -369,12 +377,12 @@ function accountDialog(change) {
     if (change) {
       const length = [...newPassword.value].length
       if (length < 8 || length > 128 || !newPassword.value.trim()) return errorAt(newPassword, messages.INVALID_PASSWORD)
-      if (newPassword.value !== confirmation.value) return errorAt(confirmation, '两次输入的新密码不一致。')
+      if (newPassword.value !== confirmation.value) return errorAt(confirmation, t('两次输入的新密码不一致。', 'Passwords do not match.'))
       if (!initial) body.currentPassword = currentPassword.value
     }
     run(async () => {
       submit.disabled = true
-      submit.textContent = change ? '正在保存…' : '正在登录…'
+      submit.textContent = change ? t('正在保存…', 'Saving…') : t('正在登录…', 'Signing in…')
       try {
         const session = await request('login', body)
         if (!session.csrf || (!session.authenticated && !session.mustChangePassword)) throw new ApiError('UNAUTHORIZED')
@@ -383,7 +391,7 @@ function accountDialog(change) {
         u.session = session
         close()
         await load(true)
-        if (change && u.session.authenticated) notify(initial ? '管理员密码已设置。' : '密码已修改。')
+        if (change && u.session.authenticated) notify(initial ? t('管理员密码已设置。', 'Administrator password set.') : t('密码已修改。', 'Password changed.'))
       } catch (error) {
         if (!form.isConnected) throw error
         if (error.code === 'INVALID_LOGIN' || error.code === 'WRONG_PASSWORD') {
@@ -396,38 +404,42 @@ function accountDialog(change) {
         throw error
       } finally {
         submit.disabled = false
-        submit.textContent = change ? '保存密码' : '登录'
+        submit.textContent = change ? t('保存密码', 'Save password') : t('登录', 'Sign in')
       }
     })
   })
-  dialog(title, form, [button(initial ? '退出登录' : '取消', cancel), submit], { parent: cancel })
+  if (!change) {
+    form.append(el('p', { role: 'alert', id: 'login-error', class: 'red-text', hidden: true }), submit)
+    return form
+  }
+  dialog(title, form, [button(initial ? t('退出登录', 'Sign out') : t('取消', 'Cancel'), cancel), submit], { parent: cancel })
 }
 
 function passwordSetup() {
   const id = u.session.setupId
   clearTimeout(approvalTimer)
   if (!id) {
-    if (!sheet.querySelector('#account [name=newPassword]')) accountDialog(true)
+    if (!sheet.querySelector('#account [name=newPassword]')) accountForm(true)
     return
   }
   approvalTimer = setTimeout(() => { if (u.session.setupId === id) load() }, 1600)
   if (sheet.querySelector('#setup-id')?.textContent === id) return
   const code = el('code', { id: 'setup-id' }, id)
-  const copy = button('复制设备码', async () => {
+  const copy = button(t('复制设备码', 'Copy device code'), async () => {
     try {
       await navigator.clipboard.writeText(id)
-      copy.textContent = '已复制'
+      copy.textContent = t('已复制', 'Copied')
     } catch {
       window.getSelection().selectAllChildren(code)
-      copy.textContent = '请手动复制'
+      copy.textContent = t('请手动复制', 'Copy manually')
     }
   }, null, 'btn main')
-  dialog('确认首次登录', [
-    el('p', {}, '仅首次设置需要在服务主机上确认当前浏览器。确认后会自动进入密码设置。'),
-    div('inset setup-code', span('sub', '设备码'), code),
-    note('核对设备码后，请在开发机运行下方命令。使用自定义状态目录时请替换路径。'),
+  dialog(t('确认首次登录', 'Approve first sign-in'), [
+    el('p', {}, t('仅首次设置需要在服务主机上确认当前浏览器。确认后会自动进入密码设置。', 'Approve this browser on the service host once. Password setup will open automatically.')),
+    div('inset setup-code', span('sub', t('设备码', 'Device code')), code),
+    note(t('核对设备码后，请在开发机运行下方命令。使用自定义状态目录时请替换路径。', 'Check the code, then run this command on the development machine. Adjust the path for a custom state directory.')),
     el('pre', {}, 'gemux --approve-setup ' + id + ' --state-dir "$HOME/.gemux-local/state"'),
-  ], [button('退出登录', signOut), copy], { parent: signOut })
+  ], [button(t('退出登录', 'Sign out'), signOut), copy], { parent: signOut })
 }
 
 function signOut() {
@@ -440,8 +452,9 @@ function signOut() {
 }
 
 function logout() {
-  dialog('退出管理', el('p', {}, u.edits.size ? '尚未应用的配置修改将被丢弃。' : '退出后只显示公开的服务状态。'),
-    [button('取消', close), button('退出', signOut, null, 'btn main')])
+  if (!u.edits.size) return signOut()
+  dialog(t('退出管理', 'Sign out?'), el('p', {}, t('尚未应用的配置修改将被丢弃。', 'Your unapplied changes will be lost.')),
+    [button(t('取消', 'Cancel'), close), button(t('退出', 'Sign out'), signOut, null, 'btn main')])
 }
 function appearance() {
   const theme = quickTheme || (u.cfg && getValue(u, ['server', 'appearance'])) || 'system'
@@ -459,7 +472,7 @@ function alertAttention(tasks) {
     ['needs_input', 'needs_human', 'reconcile'].includes(t.next_action))
     .map(t => t.id + ':' + t.status + ':' + t.next_action))
   if (u.cfg?.config.server.notify && u.page !== 'overview' && [...next].some(id => !previousAttention.has(id))) {
-    notify('有委派需要核实，请回到原 Agent 会话处理。')
+    notify(t('有委派需要核实，请回到原 Agent 会话处理。', 'A delegation needs verification. Return to the original agent session.'))
   }
   previousAttention = next
 }
@@ -469,17 +482,35 @@ function header() {
   const logged = u.session.authenticated
   const disabled = u.cfg && (!u.cfg.running.server.enabled || u.cfg.running.server.delegation === 'off')
   const paused = u.data?.paused || u.cfg?.paused || u.session.publicStatus?.paused
-  const symbol = u.offline ? '服务失联' : paused ? '服务暂停中' : disabled ? '委派已关闭' : '服务运行中'
+  const symbol = u.offline ? t('服务失联', 'Offline') : paused ? t('服务暂停中', 'Paused') : disabled ? t('委派已关闭', 'Delegation off') : t('服务运行中', 'Running')
   return el('header', { class: 'top' },
     div('brand', logo, 'gemux',
       version && span('version', 'v' + String(version).replace(/^v/, ''))),
-    el('nav', { 'aria-label': '主导航' }, Object.entries(pages).map(([id, [title, glyph]]) =>
+    el('nav', { 'aria-label': t('主导航', 'Main navigation') }, Object.entries(pages).map(([id, [title, glyph]]) =>
       button(title, () => navigate(id), glyph, 'nav-item', { 'aria-current': u.page === id ? 'page' : null }))),
     div('row top-tools',
       span('signal' + (u.offline ? ' error' : paused || disabled ? ' pending' : ''), symbol),
-      round(dark ? '切换浅色' : '切换深色', toggleTheme, dark ? 'sun' : 'moon'),
-      button(logged ? '退出' : u.session.canLogin ? '登录' : '管理', logged ? logout : login, logged ? null : 'lock', 'btn small')))
+      round(dark ? t('切换浅色', 'Use light theme') : t('切换深色', 'Use dark theme'), toggleTheme, dark ? 'sun' : 'moon'),
+      button(logged ? t('退出', 'Sign out') : u.session.canLogin ? t('登录', 'Sign in') : t('管理', 'Manage'), logged ? logout : login, logged ? null : 'lock', 'btn small')))
 }
+function renderLogin() {
+  const setup = !!u.session.mustChangePassword
+  const title = setup ? t('设置管理员密码', 'Set administrator password') : t('登录 gemux', 'Sign in to gemux')
+  document.title = title
+  // Polling, resize and theme changes must preserve the password field and focus.
+  const card = root.querySelector('.login-card')
+  if (!card || card.dataset.mode !== (setup ? 'setup' : 'login')) {
+    root.replaceChildren(el('main', { id: 'main', class: 'login-page' },
+      el('section', { class: 'card padded login-card', 'data-mode': setup ? 'setup' : 'login' },
+        div('between', div('brand', logo, 'gemux'), languagePicker()),
+        el('h1', {}, title),
+        div('notice red', t('服务暂时不可达。', 'Service unavailable.'), button(t('重试', 'Retry'), () => load(true), 'refresh', 'link')),
+        !setup && accountForm(false))))
+  }
+  root.querySelector('.notice').hidden = !u.offline
+  if (setup) passwordSetup()
+}
+
 function render() {
   if (u.page !== 'settings' || u.section !== 'general' || !u.session.authenticated || u.scope) u.applyToAll = false
   const [title, , body] = pages[u.page]
@@ -496,38 +527,38 @@ function render() {
   u.dark = appearance() === 'dark'
   u.narrow = compact.matches
   root.classList.toggle('expanded', !!u.selected && !u.narrow)
+  if (!u.session.authenticated && u.session.canLogin) return renderLogin()
   document.title = 'gemux · ' + title
   const dataReady = u.session.authenticated && u.cfg && u.data
   const stale = u.cfg?.pendingRestart || u.data?.pendingRestart
   root.replaceChildren(header(),
     el('main', { id: 'main' },
-      u.offline && div('notice red', u.lastUpdated ? '服务暂时不可达。当前显示上次读取的结果。' : '服务暂时不可达。',
-        button('重试', () => load(true), 'refresh', 'link')),
-      dataReady && stale && div('notice orange', '部分配置已保存，重启服务后生效。'),
-      dataReady && u.stale && div('notice orange', u.edits.size ? '服务端配置已变化，请在预览中放弃本地草稿后重新读取。'
-        : '服务端配置已变化，请刷新后重新读取。'),
-      dataReady && u.cfg.paused && div('notice orange', '配置校验未通过，服务已暂停新委派。'),
-      dataReady && u.edits.size > 0 && div('notice blue', '有 ' + u.edits.size + ' 项修改尚未应用。',
-        button('预览并应用', u.preview, 'config', 'link')),
-      !u.ready ? div('empty', '正在连接服务…') :
+      u.offline && div('notice red', u.lastUpdated ? t('服务暂时不可达。当前显示上次读取的结果。', 'Service unavailable. Showing the last known status.') : t('服务暂时不可达。', 'Service unavailable.'),
+        button(t('重试', 'Retry'), () => load(true), 'refresh', 'link')),
+      dataReady && stale && div('notice orange', t('部分配置已保存，重启服务后生效。', 'Restart the service to apply saved settings.')),
+      dataReady && u.stale && div('notice orange', u.edits.size ? t('服务端配置已变化，请在预览中放弃本地草稿后重新读取。', 'Server settings changed. Discard the draft in Preview and refresh.')
+        : t('服务端配置已变化，请刷新后重新读取。', 'Server settings changed. Refresh to continue.')),
+      dataReady && u.cfg.paused && div('notice orange', t('配置校验未通过，服务已暂停新委派。', 'Configuration validation failed. New delegations are paused.')),
+      dataReady && u.edits.size > 0 && div('notice blue', t('有 ' + u.edits.size + ' 项修改尚未应用。', 'Pending changes: ' + u.edits.size),
+        button(t('预览并应用', 'Preview and apply'), u.preview, 'config', 'link')),
+      !u.ready ? div('empty', t('正在连接服务…', 'Connecting…')) :
         dataReady || u.page === 'overview' ? body(u) :
           div('card empty', icon('lock', 30), el('h1', { tabindex: '-1' }, title),
-            note(u.offline ? '连接恢复后可继续。' : u.session.authenticated ? '正在读取配置。' : '登录后可查看详细状态和配置。'),
-            button(u.session.authenticated ? '重新读取' : u.session.canLogin ? '登录控制台' : '打开安全管理入口',
+            note(u.offline ? t('连接恢复后可继续。', 'Continue when the connection recovers.') : u.session.authenticated ? t('正在读取配置。', 'Loading configuration.') : t('登录后可查看详细状态和配置。', 'Sign in to see details and settings.')),
+            button(u.session.authenticated ? t('重新读取', 'Reload') : u.session.canLogin ? t('登录控制台', 'Sign in to console') : t('打开安全管理入口', 'Open secure console'),
               u.session.authenticated ? () => load(true) : login, null, 'btn main'))),
-    el('footer', {}, span('row', icon('screen', 15), dataReady ? '已登录' : '只读状态',
-      u.lastUpdated ? ' · ' + new Date(u.lastUpdated).toLocaleTimeString('zh-CN', { hour12: false }) : ''),
+    el('footer', {}, span('row', icon('screen', 15), dataReady ? t('已登录', 'Signed in') : t('只读状态', 'Read only'),
+      u.lastUpdated ? ' · ' + new Date(u.lastUpdated).toLocaleTimeString(locale, { hour12: false }) : ''),
       div('row',
-        button('刷新', () => run(() => load(true)), 'refresh', 'link'), button('帮助', () => help('使用帮助',
-          '在上游 Agent 发起任务和处理交接。控制台仅用于观察委派、配置接入和排查问题。',
-          [['概览', '按 / 搜索，方向键切换视图或任务'], ['连接', '核实宿主、执行通道和 HTTPS 入口'], ['设置', '预览修改、保存或恢复备份']]), 'help', 'link'))))
+        button(t('刷新', 'Refresh'), () => run(() => load(true)), 'refresh', 'link'), button(t('帮助', 'Help'), () => help(t('使用帮助', 'Console help'),
+          t('在上游 Agent 发起任务和处理交接。控制台仅用于观察委派、配置接入和排查问题。', 'Start tasks and handle handoffs in the original agent. Use this console to monitor delegations, configure connections and troubleshoot.'),
+          [[t('概览', 'Overview'), t('按 / 搜索，方向键切换视图或任务', 'Press / to search. Use arrow keys to switch views or tasks.')], [t('连接', 'Connections'), t('核实宿主、执行通道和 HTTPS 入口', 'Check the host, execution channel and HTTPS access.')], [t('设置', 'Settings'), t('预览修改、保存或恢复备份', 'Preview changes, save or restore a backup.')]]), 'help', 'link'))))
   if (u.setupFocus && dataReady) queueMicrotask(() => focusSetup(u))
   const bodyNode = root.querySelector('.detail-body')
   if (bodyNode) bodyNode.dataset.task = u.selected
   const drawer = root.querySelector('#drawer')
   if (drawer) drawer.showModal()
   if (bodyNode) bodyNode.scrollTop = scroll
-  if (u.session.mustChangePassword) passwordSetup()
   if (!sheet.open && (focus || oldLabel)) {
     const target = focus ? [...root.querySelectorAll('[aria-label]')].find(node => node.getAttribute('aria-label') === focus)
       : [...root.querySelectorAll('button')].find(node => node.textContent === oldLabel)
@@ -583,7 +614,7 @@ async function load(force = false) {
     }
     u.offline = false
     u.lastUpdated = Date.now()
-    if (force || session.mustChangePassword || !sheet.open && !document.activeElement?.matches('input,select,textarea')) render()
+    if (force || session.mustChangePassword || (session.authenticated && root.querySelector('.login-card')) || !sheet.open && !document.activeElement?.matches('input,select,textarea')) render()
     else if (sheet.open && dialogRefresh) {
       // Keep the connection card underneath the status sheet on the same snapshot.
       if (u.page === 'connect') render()
