@@ -34,7 +34,7 @@ export function browserIssue(options:ConsoleOptions) {
 // Shared evidence for the diagram, manual diagnostics and signed report.
 // No command, browser operation or remote request is issued by this projection.
 export function topology(options:ConsoleOptions, network: TailscaleStatus, adapters: Adapter[],
-  https: boolean, eligible: string[]) {
+  https: {status:string, detail:string}, eligible: string[]) {
   const {config,bridge,store} = options
   const cfg = config.current
   const live = options.runtime?.()
@@ -84,7 +84,7 @@ export function topology(options:ConsoleOptions, network: TailscaleStatus, adapt
     gemini:[
       row('tools','MCP 服务',live?.southRunning || undefined,'Gemini MCP 已监听','Gemini MCP 尚未核实'),
       row('url','HTTPS 入口',site ? true : undefined,site ?? '', '未配置 HTTPS 入口'),
-      row('https','HTTPS 连通性',https,'已确认请求回到本机服务','入口尚未通过验证'),
+      {id:'https',label:'HTTPS 连通性',...https},
       row('link','MCP 工具发现',!!live?.catalogServedAt || native,
         live?.catalogServedAt ? '已响应工具清单请求，无法据此确认 Google 授权' : '已观察到原生调用，工具发现时间未记录',
         '尚无工具发现记录，应用关联待核实'),

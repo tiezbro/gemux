@@ -1,6 +1,6 @@
 # Operating gemux
 
-Use the [v0.3.3 downloads](https://github.com/tiezbro/gemux/releases/tag/v0.3.3) with this guide. Check `node dist/cli.js --help` and the Host's `--help` for the commands below. If you only have access to one machine, give the [browser prompt](../README.md#browser-prompt) to an agent on the other computer.
+Use the [v0.3.4 downloads](https://github.com/tiezbro/gemux/releases/tag/v0.3.4) with this guide. Check `node dist/cli.js --help` and the Host's `--help` for the commands below. If you only have access to one machine, give the [browser prompt](../README.md#browser-prompt) to an agent on the other computer.
 
 Use Git and Node.js 22.5+ on the development machine. The CLI enables SQLite when needed. For the Host scripts and Hermes, use a runtime that can import `node:sqlite` without a flag, such as Node.js 24. A standalone Host archive includes its own runtime. Start with a dedicated directory outside any working tree. Verify the release checksums before unpacking. From the unpacked portable directory, run the commands below. The npm package provides the same CLI as `gemux`.
 
@@ -37,7 +37,7 @@ gemux --approve-setup PASTE_DEVICE_ID_HERE --state-dir "$HOME/.gemux-local/state
 
 Alternatively, before initialization, the owner can enter the original private `console-login` code as the initial password to go straight to password setup. Save a password of 8–128 characters. This replaces the one-time code with a salted scrypt verifier and signs in the requesting browser. The default password and the old code both stop working. Keep this file private and include it in protected backups.
 
-After setup, use **Settings → Change password** (设置 → 修改密码) with the current password. The change takes effect immediately, renews the current session and invalidates other browsers. Project configuration and MCP credentials are independent of this password.
+After setup, use **Settings → Advanced → Change password** (设置 → 高级设置 → 修改密码) with the current password. The change takes effect immediately, renews the current session and invalidates other browsers. Project configuration and MCP credentials are independent of this password.
 
 ## Deployment report
 
@@ -56,7 +56,7 @@ For guided setup, append `/?page=connect&setup=1&focus=agent` to the management 
 
 ## Browser and connector
 
-Use Task mode. The default model is Neon. Check availability on the signed-in account before the first delegation. An upgrade prompt can cause the original agent to take over and use upstream tokens. Pick Auto, Carbon or Hydrogen explicitly if needed. Dispatch stops if the selected model cannot be verified. Before upgrading, remove `thinking` and `allow_chat_fallback` from all web settings. Omit `mode` or set it to `task`. Remove selectors for the retired modes. Existing Chat records stay in history. Use a fresh binding for new work.
+Use Task mode. The default model is Neon. **Settings → General** saves the selected model immediately for new delegations that inherit the global choice. Task, session, agent and project overrides can take precedence. Check existing overrides if the effective model differs. Check availability on the signed-in account before the first delegation. An upgrade prompt can cause the original agent to take over and use upstream tokens. Pick Auto, Carbon or Hydrogen explicitly if needed. Dispatch stops if the selected model cannot be verified. Before upgrading, remove `thinking` and `allow_chat_fallback` from all web settings. Omit `mode` or set it to `task`. Remove selectors for the retired modes. Existing Chat records stay in history. Use a fresh binding for new work.
 
 Keep the public proxy limited to the exact connector hostname and the path pattern `^/mcp/[0-9a-f]{64}$` on the loopback data listener. Return 404 for everything else. Never forward the whole port range. The default generated configuration uses a paired browser host. On the computer running Ego Lite, sign in to the private console and use [Copy MCP link](#remote-app-association). Do not share it in a chat.
 
@@ -167,7 +167,7 @@ Wait for the copy confirmation. Take control of the dedicated space in Ego Lite 
 
 **While you control Ego Lite** · The resident Host keeps sending authenticated heartbeats. The deployment report shows `hostOnline: true` and `waitingForHandback: true`. The Host checks space ownership without controlling your tabs or claiming new work. Return the space to the agent when finished. The Host rechecks the pinned account before resuming. If the heartbeat expires, check the service and private network before changing the pairing.
 
-**Compatibility with the previous release** · The original remote copy flow requires an online, paired Host. Confirm the receiving computer and copy before taking control of Ego Lite. If direct copying is unavailable after installing the remote user service, run `"$HOME/.local/bin/gemux-host-connector"` from any directory. The managed command uses that device’s private pairing file. If you only paired the device without installing the service, use `bin/gemux-host-connector --key "$key"` from the standalone package directory, or `node scripts/host-connector.mjs --key "$key"` from the full package. The Host requests a single transfer for 60 seconds. In **Connections → Gemini MCP** match the device and request ID before approving. Only the requesting Host process can redeem this approval. Wait for the Host's copy confirmation, paste directly into Gemini, review the requested permissions, authorize the app yourself and clear the clipboard. Do not give clipboard contents to an agent.
+**Compatibility with the earlier remote copy flow** · The original remote copy flow requires an online, paired Host. Confirm the receiving computer and copy before taking control of Ego Lite. If direct copying is unavailable after installing the remote user service, run `"$HOME/.local/bin/gemux-host-connector"` from any directory. The managed command uses that device’s private pairing file. If you only paired the device without installing the service, use `bin/gemux-host-connector --key "$key"` from the standalone package directory, or `node scripts/host-connector.mjs --key "$key"` from the full package. The Host requests a single transfer for 60 seconds. In **Connections → Gemini MCP** match the device and request ID before approving. Only the requesting Host process can redeem this approval. Wait for the Host's copy confirmation, paste directly into Gemini, review the requested permissions, authorize the app yourself and clear the clipboard. Do not give clipboard contents to an agent.
 
 A lost reply, expiry, revocation or configuration change in this legacy flow requires a fresh request. Approval alone does not prove that the address was copied or the app was linked.
 
@@ -217,7 +217,11 @@ Apply only the selected client changes after reviewing the preview. Reload the O
 
 ## Host integration and delivery
 
-**Settings → General** changes the default for future connections. To change existing agents too, check **Apply to all**, then select a mode and preview the changes. Choosing a mode without checking the box leaves all existing agents alone. Change one agent under **Connections → Agent**. Use the global pause to stop new work temporarily.
+**Settings → General** changes the default for future connections. To change existing agents too, check **Apply to all**, then select a mode and preview the changes. Choosing a mode without checking the box leaves all existing agents alone. Change one agent under **Connections → Agent**. Only pending edits show **Apply changes** below the navigation. Review the differences before applying them, or discard the edits.
+
+The header **Delegation** switch immediately pauses or resumes new delegations without interrupting current work or rewriting agent modes. It does not apply unrelated drafts. Switching off sets `server.pause_new`. Switching on clears that pause and also re-enables `server.enabled` if it was disabled. A legacy `server.delegation` value of `off` locks the switch. Agent and project permissions still apply. The service status beside the logo indicates whether gemux is running.
+
+Project controls no longer appear as a settings scope. Keep explicit project restrictions in `gemux.yaml`. Review them before changing access. Configure independent review under **Settings → Checks & review**.
 
 When editing YAML directly, `server.default_delegation` supplies the mode for an agent with no explicit `delegation`. The console preserves existing values when changing that default. Before changing the YAML default manually, give existing agents explicit modes if you want them to stay unchanged. Older files without the new field default to manual for missing modes. The existing `server.delegation` and workspace policies still constrain access.
 
@@ -231,7 +235,9 @@ For unregistered trees, `worktree-check` validates changed content and reports i
 
 ## Checking the HTTPS connector
 
-For an independently managed tunnel, leave `tunnel.mode` set to `off` and provide the dedicated public HTTPS origin in `bridge.public_origin`. Keep the existing connector name, credential and path rule. The authenticated Connections check sends a fresh, credential-free request and verifies that its exact random path reached this process. The probe must receive an empty 404. A generic denial at the edge alone cannot pass. The result expires after 60 seconds.
+For an independently managed tunnel, leave `tunnel.mode` set to `off` and provide the dedicated public HTTPS origin in `bridge.public_origin`. Keep the existing connector name, credential and path rule. The authenticated Connections check sends a fresh, credential-free request and verifies that its exact random path reached this process. The probe must receive an empty 404. A generic denial at the edge alone cannot pass. A successful result stays fresh for 60 seconds. Opening Connections can start a check. The overview reads the latest status without starting another request.
+
+The console deployment report and `gemux --report` wait for a check when evidence is missing or stale. Concurrent callers share a probe. The HTTPS deadline is six seconds and the CLI report deadline is twelve seconds. Read `tunnelStatus` alongside `tunnel`. Only `online` confirms reachability. For `unknown`, `checking` or `timeout`, use **Connection checks** to recheck before changing routing. For `unconfigured` or `failed`, inspect the endpoint configuration and diagnostics. A previous native claim proves tool use independently of this route check.
 
 For a gemux-managed tunnel, choose `cloudflared`, set `tunnel.public_url` and supply `tunnel.token` via a private environment reference. Only use this option when no separate supervisor owns that tunnel. The host needs a trusted cloudflared installation supporting `--token-file` in a standard executable directory or the user's `~/.local/bin`. Configure ingress separately. Check the connection again after restart.
 

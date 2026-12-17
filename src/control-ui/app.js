@@ -1,5 +1,5 @@
 import { t, locale, languagePicker } from './i18n.js'
-import { el, div, span, button, round, note, icon, info } from './ui.js'
+import { el, div, span, button, round, note, icon, info, toggle } from './ui.js'
 import { settings, configPreview, edit, getValue } from './settings.js'
 import { overview, matchingTasks } from './overview.js'
 import { connections, readClients, focusSetup } from './connections.js'
@@ -19,11 +19,14 @@ const pages = {
 const modes = matchMedia('(prefers-color-scheme: dark)')
 const compact = matchMedia('(max-width: 1039px)')
 const state = {
-  page: 'overview', section: 'general', view: 'list', scope: '', query: '', filter: 'all',
+  page: 'overview', section: 'general', view: 'list', query: '', filter: 'all',
   session: {}, edits: new Map(), selected: null, detail: null, data: null, cfg: null,
   hostSnapshot: null, clientLookup: null,
   ready: false, offline: false, busy: false, lastUpdated: 0,
   dialog, close, render, request, load, notify, login, changePassword: () => accountForm(true), navigate,
+  model(value) {
+    if (value !== (u.cfg.config.egolite.web?.model ?? 'neon')) saveNow([{ path: ['egolite', 'web', 'model'], value }])
+  },
   run, help, choose, toggleTheme, preview: () => configPreview(state),
 }
 const u = state
@@ -47,7 +50,7 @@ function route() {
   quickTheme = ['dark', 'light'].includes(theme) ? theme : null
   const page = query.get('page')
   u.page = Object.hasOwn(pages, page) ? page : 'overview'
-  u.section = query.get('section') || 'general'
+  u.section = ['audit','browser','advanced'].includes(query.get('section')) ? query.get('section') : 'general'
   u.view = query.get('view') === 'timeline' ? 'timeline' : 'list'
 }
 function refreshClients() {
@@ -271,8 +274,6 @@ function clearSession() {
   u.cfg = null
   u.session = { ...u.session, authenticated: false, csrf: undefined, mustChangePassword: false, setupId: undefined }
   u.edits.clear()
-  u.scope = ''
-  u.contextProject = null
   u.query = ''
   u.search = false
   u.setup = null
@@ -476,22 +477,72 @@ function alertAttention(tasks) {
   }
   previousAttention = next
 }
+// Immediate controls share the revision guard and backup path with the editor.
+// Keep any pending draft separate and invalidate polls started before this write.
+function saveNow(changes) {
+  return run(async () => {
+    if (u.stale) throw new ApiError('STALE_CONFIG')
+    const revision = u.cfg.revision
+    const fresh = await request('config/apply', { revision, changes })
+    epoch++
+    reading = false
+    u.cfg = fresh
+    u.data.paused = fresh.paused || fresh.running.server.pause_new
+    u.stale = false
+    render()
+    if (changes[0].path[1] === 'pause_new' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const offset = changes[0].value ? 16 : -16
+      root.querySelector('.master .knob')?.animate([{ translate: offset + 'px' }, { translate: '0px' }], { duration: 160 })
+    }
+  })
+}
+
+function delegationSwitch(server) {
+  const enabled = server.enabled && !server.pause_new && server.delegation !== 'off'
+  const change = on => {
+    if (enabled === on) return
+    const changes = [{ path: ['server','pause_new'], value: !on }]
+    if (on && !server.enabled) changes.push({ path: ['server','enabled'], value: true })
+    saveNow(changes)
+  }
+  const label = t('委派', 'Delegation')
+  const sw = toggle(label, enabled, change, u.offline || u.cfg.paused || server.delegation === 'off')
+  // A drag also produces a click. Let keyboard and ordinary clicks toggle as usual.
+  let start
+  sw.onpointerdown = e => {
+    if (!e.isPrimary || e.button !== 0) return
+    start = e.clientX
+    sw.setPointerCapture(e.pointerId)
+  }
+  sw.onpointerup = e => {
+    if (!e.isPrimary || start == null) return
+    const delta = e.clientX - start
+    start = null
+    if (Math.abs(delta) < 6) return
+    const suppress = event => event.stopImmediatePropagation()
+    sw.addEventListener('click', suppress, { capture: true, once: true })
+    setTimeout(() => sw.removeEventListener('click', suppress, true), 0)
+    change(delta > 0)
+  }
+  sw.onpointercancel = () => { start = null }
+  return el('label', { class: 'master' }, span('', label), sw)
+}
+
 function header() {
-  const version = u.session.publicStatus?.version || u.data?.version
   const dark = appearance() === 'dark'
   const logged = u.session.authenticated
-  const disabled = u.cfg && (!u.cfg.running.server.enabled || u.cfg.running.server.delegation === 'off')
-  const paused = u.data?.paused || u.cfg?.paused || u.session.publicStatus?.paused
-  const symbol = u.offline ? t('服务失联', 'Offline') : paused ? t('服务暂停中', 'Paused') : disabled ? t('委派已关闭', 'Delegation off') : t('服务运行中', 'Running')
+  const server = u.cfg?.running.server
+  const paused = u.cfg?.paused ?? u.session.publicStatus?.paused
+  const symbol = u.offline ? t('服务失联', 'Offline') : paused ? t('服务暂停中', 'Paused') : t('服务运行中', 'Running')
   return el('header', { class: 'top' },
-    div('brand', logo, 'gemux',
-      version && span('version', 'v' + String(version).replace(/^v/, ''))),
+    div('brand', logo, 'gemux', span('signal' + (u.offline ? ' error' : paused ? ' pending' : ''), symbol)),
     el('nav', { 'aria-label': t('主导航', 'Main navigation') }, Object.entries(pages).map(([id, [title, glyph]]) =>
       button(title, () => navigate(id), glyph, 'nav-item', { 'aria-current': u.page === id ? 'page' : null }))),
     div('row top-tools',
-      span('signal' + (u.offline ? ' error' : paused || disabled ? ' pending' : ''), symbol),
+      logged && server && u.data && delegationSwitch(server),
       round(dark ? t('切换浅色', 'Use light theme') : t('切换深色', 'Use dark theme'), toggleTheme, dark ? 'sun' : 'moon'),
-      button(logged ? t('退出', 'Sign out') : u.session.canLogin ? t('登录', 'Sign in') : t('管理', 'Manage'), logged ? logout : login, logged ? null : 'lock', 'btn small')))
+      button(logged ? t('退出', 'Sign out') : u.session.canLogin ? t('登录', 'Sign in') : t('管理', 'Manage'), logged ? logout : login, logged ? null : 'lock', 'btn small')),
+    logged && u.edits.size > 0 && button(t('应用配置','Apply changes'), u.preview, 'config', 'btn small main apply-config'))
 }
 function renderLogin() {
   const setup = !!u.session.mustChangePassword
@@ -512,7 +563,7 @@ function renderLogin() {
 }
 
 function render() {
-  if (u.page !== 'settings' || u.section !== 'general' || !u.session.authenticated || u.scope) u.applyToAll = false
+  if (u.page !== 'settings' || u.section !== 'general' || !u.session.authenticated) u.applyToAll = false
   const [title, , body] = pages[u.page]
   const oldBody = root.querySelector('.detail-body')
   const sameTask = !!oldBody && oldBody.dataset.task === u.selected
@@ -531,6 +582,7 @@ function render() {
   document.title = 'gemux · ' + title
   const dataReady = u.session.authenticated && u.cfg && u.data
   const stale = u.cfg?.pendingRestart || u.data?.pendingRestart
+  const version = u.session.publicStatus?.version || u.data?.version
   root.replaceChildren(header(),
     el('main', { id: 'main' },
       u.offline && div('notice red', u.lastUpdated ? t('服务暂时不可达。当前显示上次读取的结果。', 'Service unavailable. Showing the last known status.') : t('服务暂时不可达。', 'Service unavailable.'),
@@ -539,8 +591,6 @@ function render() {
       dataReady && u.stale && div('notice orange', u.edits.size ? t('服务端配置已变化，请在预览中放弃本地草稿后重新读取。', 'Server settings changed. Discard the draft in Preview and refresh.')
         : t('服务端配置已变化，请刷新后重新读取。', 'Server settings changed. Refresh to continue.')),
       dataReady && u.cfg.paused && div('notice orange', t('配置校验未通过，服务已暂停新委派。', 'Configuration validation failed. New delegations are paused.')),
-      dataReady && u.edits.size > 0 && div('notice blue', t('有 ' + u.edits.size + ' 项修改尚未应用。', 'Pending changes: ' + u.edits.size),
-        button(t('预览并应用', 'Preview and apply'), u.preview, 'config', 'link')),
       !u.ready ? div('empty', t('正在连接服务…', 'Connecting…')) :
         dataReady || u.page === 'overview' ? body(u) :
           div('card empty', icon('lock', 30), el('h1', { tabindex: '-1' }, title),
@@ -549,6 +599,7 @@ function render() {
               u.session.authenticated ? () => load(true) : login, null, 'btn main'))),
     el('footer', {}, span('row', icon('screen', 15), dataReady ? t('已登录', 'Signed in') : t('只读状态', 'Read only'),
       u.lastUpdated ? ' · ' + new Date(u.lastUpdated).toLocaleTimeString(locale, { hour12: false }) : ''),
+      version && span('version', 'v' + String(version).replace(/^v/, '')),
       div('row',
         button(t('刷新', 'Refresh'), () => run(() => load(true)), 'refresh', 'link'), button(t('帮助', 'Help'), () => help(t('使用帮助', 'Console help'),
           t('在上游 Agent 发起任务和处理交接。控制台仅用于观察委派、配置接入和排查问题。', 'Start tasks and handle handoffs in the original agent. Use this console to monitor delegations, configure connections and troubleshoot.'),
@@ -590,6 +641,10 @@ async function load(force = false) {
         const result = await readClients(u).catch(() => null)
         if (result?.connections) data.connections = result.connections
         if (result?.topology) data.topology = result.topology
+        if (result?.tunnelStatus) {
+          data.tunnel = result.tunnel
+          data.tunnelStatus = result.tunnelStatus
+        }
         if (key !== epoch) return
       }
       u.data = data

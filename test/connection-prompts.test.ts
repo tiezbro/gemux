@@ -175,3 +175,12 @@ it('respects owner permission choices and separates permission evidence from suc
     expect(prompt).not.toContain('无人值守必查')
   }
 })
+
+it.each(['timeout','checking','unknown'])('does not infer a network fault from HTTPS %s', tunnelStatus => {
+  const facts = { mode:'local', network:{state:'stopped'}, primaryLinked:true, tunnel:false, tunnelStatus,
+    topology:{gemini:[{id:'https',status:'off'}]} }
+  const prompt = buildPrompt('repair', facts)
+  expect(prompt).not.toMatch(/请检查开发机的 Tailscale|请核实开发机的 Gemini MCP|HTTPS 连通性/)
+  expect(buildPrompt('repair', {...facts,mode:'remote'})).toContain('请检查开发机的 Tailscale')
+  expect(buildPrompt('repair', {...facts,network:{state:'online'},tunnelStatus:'failed'})).toContain('请核实开发机的 Gemini MCP')
+})

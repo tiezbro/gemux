@@ -1,4 +1,4 @@
-import { statusText } from './status.js'
+import { statusText, pendingHttps, needsAttention } from './status.js'
 import { t, locale } from './i18n.js'
 import { connectorCopy } from './connector-copy.js'
 import { el, div, span, button, round, note, pill, info, unit, drill, field, panel, group, titleBar,
@@ -64,6 +64,16 @@ function remoteConnector(u, host) {
     button(t('核对关联请求', 'Review link request'), () => connectorReview(u,host), 'shield', 'btn tint')
 }
 
+function httpsLabel(data) {
+  switch (data.tunnelStatus) {
+    case 'timeout': return t('检测超时', 'Check timed out')
+    case 'checking': return t('检测中', 'Checking')
+    case 'unconfigured': return t('未配置', 'Not configured')
+    case 'failed': return t('验证失败', 'Check failed')
+    default: return data.tunnel ? t('已连通', 'Reachable') : t('待核实', 'Unverified')
+  }
+}
+
 export function diagnose(u, only = false) {
   u.run(async () => {
     const [result] = await Promise.all([u.request('diagnostics'), readClients(u).catch(() => null)])
@@ -71,18 +81,25 @@ export function diagnose(u, only = false) {
     if (result.connections) u.data.connections = result.connections
     if (result.topology) u.data.topology = result.topology
     const tunnel = result.checks.find(item => item.id === 'tunnel')
+    u.data.tunnelStatus = result.tunnelStatus
     if (tunnel) u.data.tunnel = tunnel.status === 'ok'
     const checks = result.topology ? [...groups.flatMap(key => result.topology[key] || []),
       ...result.checks.filter(c => c.id === 'delivery')] : result.checks
-    const blocked = checks.filter(item => item.status !== 'ok').length
+    const issues = checks.filter(item => needsAttention(item, result))
+    const blocked = issues.length
     u.diagnostics = { blocked, at:Date.now() }
     u.render()
     const list = div('')
+    const badge = row => {
+      if (row.status === 'ok') return pill(t('通过', 'Passed'),'green')
+      if (row.id === 'delivery') return pill(t('待验证', 'Pending'))
+      if (!needsAttention(row, result)) return pill(httpsLabel(result))
+      return row.status === 'off' ? pill(t('未配置或离线', 'Offline or unconfigured')) : pill(t('待处理', 'Needs attention'),'orange')
+    }
     const filter = () => {
-      const rows = checks.filter(row => !only || row.status !== 'ok')
-      list.replaceChildren(...(rows.length ? rows.map(row => unit(statusText(row.label), statusText(row.detail),
-        row.status === 'ok' ? pill(t('通过', 'Passed'),'green') : row.id === 'delivery' ? pill(t('待验证', 'Pending')) :
-          row.status === 'off' ? pill(t('未配置或离线', 'Offline or unconfigured')) : pill(t('待处理', 'Needs attention'),'orange'))) : [note(t('全部检查通过，暂无异常。', 'All checks passed.'))]))
+      const rows = only ? issues : checks
+      const empty = pendingHttps(result) ? t('暂无需要处理的异常。', 'No issues need attention.') : t('全部检查通过，暂无异常。', 'All checks passed.')
+      list.replaceChildren(...(rows.length ? rows.map(row => unit(statusText(row.label), statusText(row.detail), badge(row))) : [note(empty)]))
     }
     filter()
     u.dialog(t('检查连接', 'Connection checks'), [
@@ -126,6 +143,8 @@ function facts(u) {
   const handback = !!(host.online && host.waitingForHandback)
   const rows = groups.map(key => topology?.[key] || [])
   const lamps = rows.map(lamp)
+  const httpsPendingOnly = pendingHttps(u.data) && !rows[3].some(row => needsAttention(row,u.data))
+  if (httpsPendingOnly) lamps[3] = 'off'
   const names = ['gemux', remote ? 'Tailscale' : t('本机直连', 'Local link'), host.name || 'Ego Lite', 'Gemini Web']
   const networkLabel = remote && network.state === 'online' && lamps[1] !== 'ok' ? t('通信待核实', 'Link unverified') :
     networkLabels[network.state] || t('待核实', 'Unverified')
@@ -136,17 +155,20 @@ function facts(u) {
   const geminiReady = lamps[3] === 'ok'
   const geminiLabel = rows[3].some(r => r.id === 'tools' && r.status === 'off') ? t('服务未启动', 'Service inactive') :
     rows[3].some(r => r.id === 'url' && r.status === 'off') ? t('未配置', 'Not configured') :
-    !tunnel ? t('HTTPS 待核实', 'HTTPS unverified') : geminiReady ? t('已验证', 'Verified') : primaryLinked ? t('待核实', 'Unverified') : t('待首次领取', 'Awaiting first claim')
+    httpsPendingOnly ? httpsLabel(u.data) :
+    !tunnel && !pendingHttps(u.data) ? t('HTTPS 待核实', 'HTTPS unverified') :
+    geminiReady ? t('已验证', 'Verified') : primaryLinked ? t('待核实', 'Unverified') : t('待首次领取', 'Awaiting first claim')
   const received = tasks.filter(task => task.delivery?.host_received)
   return { mode, host, network, online, waiting, remote, handback, rows, lamps, names,
-    received, networkLabel, hostLabel, geminiLabel, geminiReady }
+    received, networkLabel, hostLabel, geminiLabel, geminiReady, httpsPendingOnly }
 }
 
 function inspect(u, f, index) {
   const { tabs, activeSlots, concurrency } = u.data
+  const tone = (id,status) => id === 'https' && pendingHttps(u.data) ? httpsLabel(u.data) : tones[status]
   const rows = Object.fromEntries(f.rows[index].map(({id,label,detail,status}) => [
     id, div('serviceRow', div('grow', el('strong', {}, statusText(label)), span('hint' + (status === 'blocked' ? ' warn' : ''), statusText(detail))),
-      el('i', { class:'inspection-dot ' + status, role:'img', 'aria-label':tones[status], title:tones[status] }))
+      el('i', { class:'inspection-dot ' + status, role:'img', 'aria-label':tone(id,status), title:tone(id,status) }))
   ]))
   const section = (label, ...items) => el('section', {class:'inspectGroup'}, el('h3', {}, label), items)
   const free = Number.isFinite(concurrency) && Number.isFinite(activeSlots) ? Math.max(0, concurrency - activeSlots) : null
@@ -162,7 +184,7 @@ function inspect(u, f, index) {
   ]
   const key = ['agent', 'network', f.online ? 'browser' : 'host', 'gemini'][index]
   u.dialog(titles[index] + ' · ' + f.names[index], f.rows[index].length ? content[index]() : note(t('尚无检查结果，请重新检查连接。', 'No results yet. Run connection checks again.')),
-    [f.lamps[index] !== 'ok' && promptButton(u,key), button(t('完成', 'Done'),u.close)], {refresh:() => inspect(u,facts(u),index)})
+    [f.lamps[index] !== 'ok' && !(index === 3 && f.httpsPendingOnly) && promptButton(u,key), button(t('完成', 'Done'),u.close)], {refresh:() => inspect(u,facts(u),index)})
 }
 
 function verification(u) {
@@ -189,7 +211,7 @@ function topology(u, f, loop) {
     i ? div('path-wire',icon('right',15)) : null,
     button([span('path-icon ' + f.lamps[i], i === 3 ? star() : icon(['terminal','plug','screen'][i],24)),
       div('path-label', span('sub',titles[i]), el('b',{},name))],
-    () => inspect(u,f,i), null, 'path-node', {'aria-label':titles[i] + ' · ' + name + ' · ' + tones[f.lamps[i]]}),
+    () => inspect(u,f,i), null, 'path-node', {'aria-label':titles[i] + ' · ' + name + ' · ' + (i === 3 && f.httpsPendingOnly ? f.geminiLabel : tones[f.lamps[i]])}),
   ])
   return el('section', { class:'card topology', role:'group', 'aria-label':t('网络架构', 'Network topology') },
     div('between', span('sub', (f.remote ? t('远程设备', 'Remote') : t('本机', 'Local')) + t(' · Web 委派路径', ' · Web delegation path')), span('sub',t('点击图标查看诊断', 'Select an icon for diagnostics'))),
@@ -204,7 +226,7 @@ function nextStep(u, f, loop) {
     t('有新的浏览器设备等待确认', 'New browser device awaiting approval'), t('核对设备', 'Review device'), () => deviceInfo(u))
   if (f.online && f.host.accountPending) return hint(bindAccount,t('关联指引', 'Linking guide'),() => geminiInfo(u))
   const agent = () => document.querySelector('.agent-list button')?.focus()
-  const missing = f.rows.flat().find(row => row.status !== 'ok' && row.id !== 'claim')
+  const missing = f.rows.flat().find(row => needsAttention(row,u.data) && row.id !== 'claim')
   if (missing) {
     const {id} = missing
     const detail = statusText(missing.detail)
@@ -388,7 +410,7 @@ function report(u) {
       [t('开发机 Tailscale', 'Dev machine Tailscale'), networkLabels[data.network] || t('待核实', 'Unverified')],
       ['gemux Host', data.waitingForHandback ? handbackLabel : data.hostOnline ? channelLabel(data.hostState, data.hostState === 'ready') : t('未连接', 'Disconnected')],
       ...(data.hostVersion ? [[t('配对时 Host 版本', 'Host version at pairing'), data.hostVersion]] : []),
-      [t('HTTPS 工具入口', 'HTTPS tool endpoint'), data.tunnel ? t('已连通', 'Reachable') : t('待核实', 'Unverified')],
+      [t('HTTPS 工具入口', 'HTTPS tool endpoint'), httpsLabel(data)],
       [t('最近工具发现', 'Last discovery'), timeLabel(data.catalogServedAt)],
       [t('历史原生调用', 'Past native calls'), linkage(data)],
       [t('Google 操作权限', 'Google permissions'), t('未核实 · 请本人在 Gemini 核对全部工具权限', 'Unverified · Review all tool permissions in Gemini yourself')],
@@ -402,7 +424,7 @@ function report(u) {
       [t('日常使用', 'Daily use'), t('自动委派可直接输入普通文本。手动委派按客户端指引操作。', 'For auto delegation, type plain text. For manual delegation, follow client instructions.')],
       [t('调整方式', 'Change mode'), t('连接 → Agent · 关闭 / 手动 / 自动', 'Connections → Agent · Off / Manual / Auto')],
       [t('下一步', 'Next step'), data.waitingForHandback ? handbackHint : !data.hostOnline ? t('检查 Host 和浏览器控制权', 'Check Host and browser control') :
-        data.next?.includes('check_browser_and_account') ? t('检查浏览器和 Google 账号', 'Check browser and Google account') : !data.tunnel ? t('检查 HTTPS 入口', 'Check HTTPS endpoint') :
+        data.next?.includes('check_browser_and_account') ? t('检查浏览器和 Google 账号', 'Check browser and Google account') : !data.tunnel && !pendingHttps(data) ? t('检查 HTTPS 入口', 'Check HTTPS endpoint') :
         !data.primaryLinked ? t('核对 Gemini 关联并验证委派', 'Check Gemini link and test delegation') : t('在原会话核对测试文件和终端结果', 'Verify the test file and terminal output in the original session')],
     ]
     const text = [t('gemux 部署报告', 'gemux deployment report'), ...rows.map(([k,v]) => k + ' · ' + v)].join('\n')
@@ -457,7 +479,7 @@ export function connections(u) {
   const loop = verification(u)
   const next = nextStep(u,f,loop)
   const heading = (title, glyph, status, ok) => div('between', div('row', glyph, el('h2', {}, title)),
-    pill(status, ok ? 'green' : 'orange'))
+    pill(status, ok === null ? 'neutral' : ok ? 'green' : 'orange'))
   const source = segment(t('Ego Lite 运行位置', 'Ego Lite location'), [['local',t('本机', 'Local')], ['remote',t('远程设备', 'Remote')]], f.mode, mode => {
     if (mode === f.mode) return
     if (mode === 'local') {
@@ -477,8 +499,8 @@ export function connections(u) {
   const network = panel(heading('Tailscale', icon('plug', 21), f.networkLabel, f.networkLabel === t('在线', 'Online')), '',
     drill(f.remote ? t('开发机', 'Dev machine') : t('本机', 'Local'), f.network.version, f.networkLabel, () => networkInfo(u), icon('terminal')),
     f.remote && drill(t('浏览器电脑', 'Browser computer'), f.host.name, f.host.paired && f.online ? t('已连接', 'Connected') : t('待核实', 'Unverified'), () => deviceInfo(u), icon('screen')))
-  const gemini = panel(heading('Gemini MCP', star(), f.geminiLabel, f.geminiReady), '',
-    drill(t('HTTPS 入口', 'HTTPS endpoint'), f.network.funnel ? t('Funnel 已配置', 'Funnel configured') : null, data.tunnel ? t('已连通', 'Reachable') : t('待核实', 'Unverified'), () => endpoint(u), icon('globe')),
+  const gemini = panel(heading('Gemini MCP', star(), f.geminiLabel, f.httpsPendingOnly ? null : f.geminiReady), '',
+    drill(t('HTTPS 入口', 'HTTPS endpoint'), f.network.funnel ? t('Funnel 已配置', 'Funnel configured') : null, httpsLabel(data), () => endpoint(u), icon('globe')),
     drill(t('自定义应用', 'Custom app'), server.app_mention, linkage(data), () => geminiInfo(u), icon('spark')),
     f.host.connectorClaim && remoteConnector(u, f.host))
   const browser = panel(heading('Ego Lite', icon('window', 21), f.hostLabel, f.lamps[2] === 'ok'), '',
@@ -510,7 +532,7 @@ function endpoint(u) {
   const { tunnel, bridge, server } = u.cfg.running
   u.dialog(t('HTTPS 入口', 'HTTPS endpoint'), [
     info(t('公开域名', 'Public domain'), domain(bridge?.public_origin || tunnel.public_url)),
-    info(t('当前运行状态', 'Runtime status'), u.data.tunnel ? t('已确认在线', 'Online') : t('尚未核实', 'Unverified')),
+    info(t('当前运行状态', 'Runtime status'), u.data.tunnel ? t('已确认在线', 'Online') : httpsLabel(u.data)),
     info(t('南向端口', 'Southbound port'), server.public_port),
     connectorCopy(u, () => endpoint(u)),
     note(t('只转发南向工具路径。请本人在 Gemini 官方页面完成关联。', 'Forward only the southbound tool path. Link the app yourself on the official Gemini page.')),
@@ -627,6 +649,10 @@ export async function readClients(u) {
     if (u.clientLookup === lookup && u.session.authenticated) {
       if (u.data && result.connections) u.data.connections = result.connections
       if (u.data && result.topology) u.data.topology = result.topology
+      if (u.data && result.tunnelStatus) {
+        u.data.tunnelStatus = result.tunnelStatus
+        u.data.tunnel = result.tunnel
+      }
       const hosts = result.hosts.map(({ host, status, agent, pluginEnabled, needsMigration, detected }) =>
         ({ host, status, agent, pluginEnabled, needsMigration, detected }))
       u.hostSnapshot = { available: result.available, hosts, at: Date.now() }
@@ -848,8 +874,8 @@ function associate(u, agent, index, parent) {
         if (event.target.checked) selected.add(id)
         else selected.delete(id)
       } }), div('grow', el('strong', {}, id), span('hint', u.cfg.config.workspaces[id].root))))
-      : note(t('请先在项目范围中登记项目。', 'Register a project in Project scope first.')),
-  ], [button(t('项目范围', 'Project scope'), () => u.navigate('settings', 'projects'), 'folder', 'link'), button(t('取消', 'Cancel'), parent),
+      : note(t('请先在服务主机的 gemux.yaml 中登记项目。', 'First register a project in gemux.yaml on the service host.')),
+  ], [button(t('取消', 'Cancel'), parent),
     choices.length > 0 && button(t('加入草稿', 'Add to draft'), () => { u.edit([[path, [...selected]]]); parent() }, null, 'btn main')], { parent })
 }
 function manage(u, row) {
@@ -928,7 +954,7 @@ function agents(u) {
     button(t('本机通信', 'Local communication'), () => northInfo(u),'plug','btn small tint'),
     button(t('原会话收件', 'Original session receipt'), () => receipts(u),'verified','btn small tint'), button(t('嗅探', 'Detect'), sniff, 'search', 'link'))), '',
     div('between agent-default', span('sub', t('新接入默认 · ', 'New clients · '), el('b', {}, delegation.find(([key]) => key === defaults)?.[1])),
-      button(t('去设置', 'Settings'), () => { u.scope = ''; u.navigate('settings', 'general') }, 'right', 'link')),
+      button(t('去设置', 'Settings'), () => u.navigate('settings', 'general'), 'right', 'link')),
     div('agent-list', listing.map(present)),
     div('between connection-foot', span('sub', configured.length + t(' 个登记', ' registered') + checked),
       button(t('批量接入', 'Batch setup'), () => batchHosts(u), 'plus', 'link'),
@@ -945,7 +971,7 @@ export function setup(u, start = 0) {
   const { server, bridge, tunnel, egolite } = u.cfg.running
   const pending = u.setup?.revision === u.cfg.revision && u.setup.start === start ? u.setup : null
   const chosen = pending?.chosen || new Set(agents.flatMap((a, i) => getValue(u, ['upstream_agents', i, 'enabled']) ? [i] : []))
-  const labels = [t('主机状态', 'Host status'), t('Gemini 网页版', 'Gemini Web'), t('上游 Agent', 'Upstream agent'), t('项目范围', 'Project scope')]
+  const labels = [t('主机状态', 'Host status'), t('Gemini 网页版', 'Gemini Web'), t('上游 Agent', 'Upstream agent'), t('工作树权限', 'Worktree permissions')]
   const roots = ['discovery', 'trusted_roots']
   const draft = u.setup = { chosen, revision: u.cfg.revision, start,
     roots: pending?.roots ?? getValue(u, roots).join('\n') }
@@ -958,7 +984,7 @@ export function setup(u, start = 0) {
       if (!values.length && getValue(u, roots).length) {
         const line = document.querySelector('#dialog-error')
         line.hidden = false
-        line.textContent = t('请保留有效父目录。如需清空，请在项目范围单独预览变更。', 'Keep a valid parent directory. To clear it, preview changes separately under Project scope.')
+        line.textContent = t('请保留有效父目录。如需清空，请在服务主机上修改 gemux.yaml。', 'Keep a valid parent directory. To clear it, edit gemux.yaml on the service host.')
         return
       }
       changes.push([roots, values])
@@ -977,7 +1003,7 @@ export function setup(u, start = 0) {
     const content = [
       () => [div('welcome', el('img', { src: '/gemux.png', alt: '', width: 62, height: 62 })),
         el('h3', {}, t('欢迎使用 gemux', 'Welcome to gemux')), info(t('服务版本', 'Service version'), u.data.version),
-        info(t('委派开关', 'Delegation'), server.enabled ? t('已启用', 'Enabled') : t('已关闭', 'Disabled')),
+        info(t('委派开关', 'Delegation'), server.enabled && !server.pause_new && server.delegation !== 'off' ? t('已启用', 'Enabled') : t('已关闭', 'Disabled')),
         info(t('Git 与实际工作树', 'Git and worktree'), t('派单时核实', 'Checked on dispatch')),
         info('Ego Lite', facts(u).handback ? handbackLabel : u.data.web ? t('通道已连接', 'Channel connected') : egolite.launch === 'start' || bridge ? t('已配置，待核实', 'Configured · Unverified') : t('未核实', 'Unverified')),
         note(t('服务主机管理各宿主独立凭据。客户端安装与服务端设置分别预览和确认。', 'The service host manages credentials separately for each host. Preview and confirm client installation and server settings separately.'))],
@@ -1004,8 +1030,7 @@ export function setup(u, start = 0) {
         info(t('已登记项目', 'Registered projects'), Object.keys(workspaces).length + t(' 个', '')),
         needsProjects() && field(t('项目父目录', 'Project parent directories'), el('textarea', { rows: 3, spellcheck: 'false',
           oninput: event => { draft.roots = event.target.value } }, draft.roots),
-        t('每行一个已获准的绝对路径。仅使用显式登记项目时可以留空。', 'One authorized absolute path per line. Leave empty to use only explicitly registered projects.')),
-        button(t('管理项目范围', 'Manage project scope'), () => u.navigate('settings', 'projects'), 'folder', 'link')],
+        t('每行一个已获准的绝对路径。仅使用显式登记项目时可以留空。', 'One authorized absolute path per line. Leave empty to use only explicitly registered projects.'))],
     ][index]()
     u.dialog(t('手动配置 · ', 'Manual setup · ') + labels[index], [
       div('wizard-progress', labels.map((_, i) => span(i <= index ? 'filled' : ''))),

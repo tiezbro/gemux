@@ -1,5 +1,21 @@
 # gemux releases
 
+## v0.3.4 · 2026-12-17
+
+### 中文
+
+- 顶部「委派」开关可随时暂停或恢复新委派。在途任务继续运行，各 Agent 保留原有委派方式。标志旁显示运行状态，版本号移至页脚。
+- 在「常用设置」直接选择 Neon、Auto、Carbon 或 Hydrogen。全局模型选择立即保存，供继承该偏好的新任务使用。只有存在待应用的修改时，主导航下方才显示「应用配置」。
+- 工作树跟随上游 Agent，已有项目权限仍然有效。各 Agent 的委派方式统一在「连接」中管理，独立审计在「验收与审计」中设置，修改密码移至「高级设置」。
+- 部署报告按需复查 HTTPS。单次超时显示待核实，避免误导用户重新配置网络。
+
+### English
+
+- Pause or resume new delegations from the header. Running tasks continue and each agent keeps its mode. Service status appears beside the logo and the version moves to the footer.
+- Choose Neon, Auto, Carbon or Hydrogen in General. The global model choice is saved immediately for new tasks that inherit it. Apply changes appears below the navigation only for pending edits.
+- The worktree follows the calling agent. Existing project permissions still apply. Manage individual agents in Connections, independent review in Checks & review and passwords in Advanced.
+- Deployment reports check HTTPS on demand. A single timeout leaves reachability unconfirmed without suggesting a network change.
+
 ## v0.3.3 · 2026-12-17
 
 ### 中文

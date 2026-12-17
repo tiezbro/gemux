@@ -7,10 +7,10 @@
 <p align="center"><strong>Gemini Multiplexer</strong></p>
 
 <p align="center">
-  <a href="https://github.com/tiezbro/gemux/releases/tag/v0.3.3"><img alt="gemux v0.3.3" src="https://img.shields.io/badge/gemux-v0.3.3-0969da?style=flat-square"></a>
+  <a href="https://github.com/tiezbro/gemux/releases/tag/v0.3.4"><img alt="gemux v0.3.4" src="https://img.shields.io/badge/gemux-v0.3.4-0969da?style=flat-square"></a>
   <a href="./LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-blue?style=flat-square"></a>
   <a href="./package.json"><img alt="Node.js 22.5.0 or newer" src="https://img.shields.io/badge/Node.js-%3E%3D22.5.0-339933?style=flat-square"></a>
-  <a href="https://github.com/tiezbro/gemux/blob/v0.3.3/src/mcp/contracts.ts"><img alt="MCP 2025-11-25" src="https://img.shields.io/badge/MCP-2025--11--25-6754bf?style=flat-square"></a>
+  <a href="https://github.com/tiezbro/gemux/blob/v0.3.4/src/mcp/contracts.ts"><img alt="MCP 2025-11-25" src="https://img.shields.io/badge/MCP-2025--11--25-6754bf?style=flat-square"></a>
   <a href="https://github.com/tiezbro/gemux/actions/workflows/ci.yml"><img alt="Continuous integration" src="https://github.com/tiezbro/gemux/actions/workflows/ci.yml/badge.svg?branch=main"></a>
 </p>
 
@@ -24,17 +24,17 @@ You can switch projects while Gemini changes the code, adds tests and runs check
 
 <sub>Thanks to the <a href="https://github.com/DicSeek/gemlatch">GemLatch</a> team. Using their project gave us the idea for gemux.</sub>
 
-**v0.3.3 · Give your agent the [installation prompt](#install-prompt) to configure both computers.** It checks the environment, reuses existing settings, sets up adapters and approved network routes, then returns a console link and verification report. Fresh remote setups pair first. If needed, take control of Ego Lite once to sign in, link Gemini and review permissions. Host binds the account and resumes when you return control.
+**v0.3.4 · Give your agent the [installation prompt](#install-prompt) to configure both computers.** It checks the environment, reuses existing settings, sets up adapters and approved network routes, then returns a console link and verification report. Fresh remote setups pair first. If needed, take control of Ego Lite once to sign in, link Gemini and review permissions. Host binds the account and resumes when you return control.
 
 New installations default to automatic delegation. Supported agents forward eligible new text requests and authorized task context to Gemini Web. Upgrades preserve existing delegation behavior.
 
 Working in OMP on a remote Linux machine? Install gemux there and run gemux Host on the laptop where you're signed in to Gemini. The worktree, tools and original session stay on the development machine.
 
-[**Copy the installer prompt**](#install-prompt) · [Choose local or remote setup](#setup) · [Download v0.3.3](https://github.com/tiezbro/gemux/releases/tag/v0.3.3)
+[**Copy the installer prompt**](#install-prompt) · [Choose local or remote setup](#setup) · [Download v0.3.4](https://github.com/tiezbro/gemux/releases/tag/v0.3.4)
 
 [![Connections shows the development machine, private network, browser and Gemini Web above four configuration panels](./assets/readme/connections.en.png)](./assets/readme/connections.en.png)
 
-*Remote setup in Connections. The English console screenshots use isolated demo data rendered by the v0.3.3 console. Select an image to enlarge it.*
+*Remote setup in Connections. The English console screenshots use isolated demo data rendered by the v0.3.4 console. Select an image to enlarge it.*
 
 <a name="how"></a>
 
@@ -194,7 +194,7 @@ When Gemini claims a task, it gets the capabilities available for that turn. A r
 | Browser resources | Retain sign-in in a dedicated profile. Adjust warm tabs and concurrent work separately. Protect active pages, drafts and pending confirmations. |
 | Configuration and records | Keep static settings in one `gemux.yaml`. SQLite stores bindings, tasks, snapshots and operation records. Preview, back up and revert configuration changes. |
 
-[Tool contracts](https://github.com/tiezbro/gemux/blob/v0.3.3/src/mcp/contracts.ts) · [Sample configuration](./gemux.example.yaml) · [Security](./SECURITY.md)
+[Tool contracts](https://github.com/tiezbro/gemux/blob/v0.3.4/src/mcp/contracts.ts) · [Sample configuration](./gemux.example.yaml) · [Security](./SECURITY.md)
 
 <a name="console"></a>
 
@@ -208,7 +208,13 @@ Overview shows jobs, branches and progress. Select a task to inspect completed s
 
 [![Overview with concurrent work, branches and delivery status](./assets/readme/overview.en.png)](./assets/readme/overview.en.png)
 
-Use Settings to preview changes, check backups and see what needs a restart. An external Host provides up to seven task tabs, with a default concurrency cap of six. Restart gemux after changing these limits. Browser residency and background controls apply only to the built-in driver.
+Use the **Delegation** switch in the header to pause or resume new delegations immediately. Running tasks continue and each agent keeps its mode. The service status beside the logo is independent of this switch.
+
+Under **Settings → General**, choose **Neon**, **Auto**, **Carbon** or **Hydrogen**. The global preference takes effect immediately for new tasks that inherit it. Explicit task, session, agent and project choices retain priority. Manage independent review under **Checks & review** and change your password under **Advanced**.
+
+**Apply changes** appears below the navigation only when you have pending edits. Open it to review the differences, then apply or discard them. The switch and model picker do not apply other edits.
+
+An external Host provides up to seven task tabs, with a default concurrency cap of six. Restart gemux after changing these limits. Browser residency and background controls apply only to the built-in driver.
 
 | Timeline · parallel work and waits | Browser resources · tabs and concurrency |
 | :---: | :---: |
@@ -217,9 +223,9 @@ Use Settings to preview changes, check backups and see what needs a restart. An 
 <details>
 <summary>Choose a Task model and set the repair and review policy</summary>
 
-| Execution · Task model selection | Checks · repair and independent review |
+| General · Hydrogen selected, new delegations paused | Checks · repair and independent review |
 | :---: | :---: |
-| [![Execution · Task model selection](./assets/readme/model.en.png)](./assets/readme/model.en.png) | [![Checks · repair and independent review](./assets/readme/checks.en.png)](./assets/readme/checks.en.png) |
+| [![General · Hydrogen selected, new delegations paused](./assets/readme/model.en.png)](./assets/readme/model.en.png) | [![Checks · repair and independent review](./assets/readme/checks.en.png)](./assets/readme/checks.en.png) |
 
 </details>
 
@@ -249,13 +255,13 @@ If the agent only has access to the development machine, give the [browser promp
 Start with Git, Node.js 22.5.0 or later and a disposable Git worktree you trust. We recommend Node.js 24, especially for Hermes or Host scripts. The standalone Host includes Node.
 
 ```sh
-npm install --global @tiezbro/gemux@0.3.3
+npm install --global @tiezbro/gemux@0.3.4
 gemux --version
 gemux --self-test
 gemux --network-plan
 ```
 
-The self-test uses a synthetic executor. The last command reads Tailscale status and suggests endpoints. For the portable archive with runtime dependencies, see [GitHub Releases](https://github.com/tiezbro/gemux/releases/tag/v0.3.3). Verify `SHA256SUMS` before extracting. Upgrading? Back up configuration, credentials and state together. Keep the same state directory to retain the password and pairing. See [service upgrades](./examples/operations.md#user-service).
+The self-test uses a synthetic executor. The last command reads Tailscale status and suggests endpoints. For the portable archive with runtime dependencies, see [GitHub Releases](https://github.com/tiezbro/gemux/releases/tag/v0.3.4). Verify `SHA256SUMS` before extracting. Upgrading? Back up configuration, credentials and state together. Keep the same state directory to retain the password and pairing. See [service upgrades](./examples/operations.md#user-service).
 
 ### 2. Plan the network and start gemux
 
@@ -301,19 +307,19 @@ Open the [local console](http://127.0.0.1:8788/) on the development machine or u
 
 Under **Connections → Agent**, select **Detect** to check Codex, Claude Code, Pi, Antigravity, OMP and Hermes. The read-only check lists program detection, registration and adapter setup separately. Preview missing client configuration, apply it and reload the client. Choose **Off / Manual / Auto** on each agent row. Open the gear for advanced options. Use **Local communication** for registration and adapter details, and **Original session receipt** for recent delivery records.
 
-**Settings → General** sets the default for newly connected agents. Existing agents keep their modes even if they matched the previous default. To update everyone, check **Apply to all** first, then select a mode, review the preview and apply. You can select the current mode again. Checking the box alone changes nothing. Use **Pause all new delegations** for a temporary stop.
+**Settings → General** sets the default for newly connected agents. Existing agents keep their modes even if they matched the previous default. To update everyone, check **Apply to all** first, then select a mode and use **Apply changes** to review and confirm. You can select the current mode again. Checking the box alone changes nothing. Use the header switch for a temporary pause.
 
-[![General settings · Apply to all beside the default mode and the individual agent settings](./assets/readme/delegation-default.en.png)](./assets/readme/delegation-default.en.png)
+[![General settings with Apply to all selected and Apply changes below the navigation](./assets/readme/delegation-default.en.png)](./assets/readme/delegation-default.en.png)
 
 OMP and local interactive Hermes sessions can automatically delegate ordinary new text requests. Commands, follow-up answers and handoffs keep their existing paths. Other clients depend on their adapters.
 
-OMP and Hermes support `policy_source: host` for permission inheritance in the caller’s current Git worktree. New worktrees need no per-directory registration. Existing projects retain their policies. The default check for an unregistered tree verifies change integrity only. Define trusted test presets on the service host and select required checks under Verification and review.
+OMP and Hermes support `policy_source: host` for permission inheritance in the caller’s current Git worktree. New worktrees need no per-directory registration. Existing projects retain their policies. The caller supplies the worktree, so the console has no project selector. The default check for an unregistered tree verifies change integrity only. Define trusted test presets on the service host and select required checks under **Checks & review**.
 
 [Register an existing installation](./examples/operations.md#register-omp-or-hermes) · [OMP](./examples/omp/README.md) · [Hermes](./examples/hermes/README.md) · [Pi](./examples/pi/README.md) · [stdio](./examples/stdio/README.md)
 
 ### 4. Install Host on the browser computer
 
-Install [Ego Lite](https://lite.ego.app/), complete onboarding and verify `ego-browser` is available. Choose the **browser computer’s** `gemux-host-0.3.3-OS-ARCH.tar.gz` on the [v0.3.3 downloads page](https://github.com/tiezbro/gemux/releases/tag/v0.3.3). Select `darwin` for macOS or `linux` for Linux, then `arm64` or `x64`. Verify `SHA256SUMS`, extract to a permanent location and enter that directory.
+Install [Ego Lite](https://lite.ego.app/), complete onboarding and verify `ego-browser` is available. Choose the **browser computer’s** `gemux-host-0.3.4-OS-ARCH.tar.gz` on the [v0.3.4 downloads page](https://github.com/tiezbro/gemux/releases/tag/v0.3.4). Select `darwin` for macOS or `linux` for Linux, then `arm64` or `x64`. Verify `SHA256SUMS`, extract to a permanent location and enter that directory.
 
 **Local browser** · Use the existing local bridge key.
 
@@ -369,6 +375,8 @@ The resident Host keeps sending heartbeats during user control and pauses new br
 
 Select **Connection checks** to inspect each component. **Test delegation** generates a read-only prompt for the original agent session. Copy it there to run the test. You can also verify manually.
 
+The deployment report checks HTTPS on demand when the previous result expires. A timeout leaves connectivity unconfirmed. Select **Connection checks** to check again before changing the network.
+
 The cloud node and Gemini MCP panel share a readiness check. After confirming HTTPS, verify a native claim. Select the return path to inspect the latest read-only web delegation. The seven checks cover dispatch, arrival in Gemini Web, native claim, file read, submission, receipt by the originating session and optional terminal display. Missing evidence stays unverified. See **Agent → Original session receipt** for delivery history.
 
 [![One read-only delegation with receipt confirmed and file read and terminal display still unverified](./assets/readme/verification.en.png)](./assets/readme/verification.en.png)
@@ -395,7 +403,7 @@ Check the trigger, native claim, file read, submission and delivery receipt. Ter
 | The console won't open | Confirm gemux runs on this machine and port 8788 is free. Loopback on another computer points to that computer. |
 | Gemini can't reach the server | Check DNS, TLS, tunnel routing and the complete path to port 8787. A wrong path or secret returns an empty 404. |
 | `@gemux` is missing | Check the account in the dedicated profile, the app toggle and its display name. Select it from the `@` list. |
-| The agent lists tools but can't delegate | Check host credentials, actual working directory, project scope and delegation mode. `NOT_CONNECTED` means no executor is attached. |
+| The agent lists tools but can't delegate | Check host credentials, actual working directory, project permissions, header switch and delegation mode. `NOT_CONNECTED` means no executor is attached. |
 | A reply is missing | Look up the original delegation ID. Check whether the work landed or the result was delivered before submitting anything again. |
 
 Pi uses `/gemux-resume` for an existing delegation, `/gemux-answer` for clarification and `/gemux-finish` only after an explicit handoff.
@@ -418,7 +426,7 @@ pnpm build
 pnpm smoke
 ```
 
-The [repair test](https://github.com/tiezbro/gemux/blob/v0.3.3/test/gatekeeper-loop.test.ts) deliberately changes `40` to an incorrect `41`. The caller keeps waiting after the failed assertion. A retry with a stale fingerprint is refused. The executor rereads the file, writes `42`, verifies it and delivers. One delegation covers both checks.
+The [repair test](https://github.com/tiezbro/gemux/blob/v0.3.4/test/gatekeeper-loop.test.ts) deliberately changes `40` to an incorrect `41`. The caller keeps waiting after the failed assertion. A retry with a stale fingerprint is refused. The executor rereads the file, writes `42`, verifies it and delivers. One delegation covers both checks.
 
 </details>
 
@@ -431,7 +439,7 @@ The [repair test](https://github.com/tiezbro/gemux/blob/v0.3.3/test/gatekeeper-l
 Copy this whole block into an agent that can operate your development machine. It defaults to the current agent and disposable test projects. Optionally add your approved agents, project directories, exclusions and existing public hostname. Leave all secrets out.
 
 ```text
-Determine whether Ego Lite is local or remote. Install gemux v0.3.3 on the
+Determine whether Ego Lite is local or remote. Install gemux v0.3.4 on the
 development machine and verify a read-only delegation.
 Official repository https://github.com/tiezbro/gemux
 
@@ -504,6 +512,7 @@ passwords, tokens, private MCP URLs or cookies in this conversation.
 
 5. Verify each approved adapter has separate credentials, has been reloaded
    and uses the intended delegation mode. Keep existing permissions intact.
+   Respect the global Delegation switch. If paused, ask me before resuming.
    Check Task model availability. If membership restricts access, report it
    and let me choose an available model.
 
@@ -520,7 +529,9 @@ passwords, tokens, private MCP URLs or cookies in this conversation.
 
 7. Report in the original conversation on success, partial setup or failure.
    When possible, run gemux --report --config FILE --env-file FILE --state-dir DIR/state
-   on the development machine. Open /?page=connect&focus=report. Include a clickable
+   on the development machine. Report HTTPS timeouts as unconfirmed.
+   Do not reconfigure the network solely because of a timeout.
+   Open /?page=connect&focus=report. Include a clickable
    regular console link and access requirements. For remote users prefer the
    private Tailscale Serve URL. Include versions, first sign-in guidance, agent
    modes, usage, verified results, blockers and next steps. Report what you

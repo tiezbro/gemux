@@ -5,7 +5,7 @@ import type { Engine, JobData, TurnData } from '../core/engine.js'
 import type { ConfigManager } from '../config/manager.js'
 import type { Store } from '../store/repositories.js'
 import { editSettings, settings } from './settings.js'
-import type { TunnelHealth } from './tunnel-health.js'
+import type { TunnelHealth, TunnelStatus } from './tunnel-health.js'
 import type { TunnelProcess } from '../hosts/cloudflared.js'
 import { z, ZodError } from 'zod'
 import { id, southInputs } from '../mcp/contracts.js'
@@ -146,20 +146,33 @@ function inspectAdapters({onboarding,config}: ConsoleOptions) {
   return discoverHosts({...onboarding,config:config.current,configPath:config.configPath,envFile:config.envFile})
 }
 
-function diagram(options:ConsoleOptions, network:TailscaleStatus, adapters:Awaited<ReturnType<typeof inspectAdapters>>) {
-  const https = !managedIssue(options.config,options.runtime?.().tunnelProcess) && !!options.tunnel?.online
-  return topology(options,network,adapters,https,eligibleAgents(options.config).map(a=>a.id))
+// A native claim proves tool use, but the local listener cannot attest which
+// external origin forwarded it. Never substitute primaryLinked for a route check.
+function httpsStatus({config, runtime, tunnel}: ConsoleOptions) {
+  const issue = managedIssue(config, runtime?.().tunnelProcess)
+  const site = config.current.bridge?.public_origin ?? config.current.tunnel.public_url
+  const state: TunnelStatus = issue ? 'failed' : !site ? 'unconfigured' : tunnel?.status ?? 'failed'
+  const detail = issue ?? {
+    online: '已确认请求回到本机服务', failed: 'HTTPS 入口验证失败', unconfigured: '未配置公开入口',
+    checking: '正在检查 HTTPS 入口', timeout: 'HTTPS 探测超时，暂未确认连通性', unknown: 'HTTPS 连通性待核实',
+  }[state]
+  return { tunnel: state === 'online', tunnelStatus: state,
+    row: { status: state === 'online' ? 'ok' : state === 'failed' ? 'blocked' : 'off', detail } }
+}
+
+function diagram(options:ConsoleOptions, network:TailscaleStatus, adapters:Awaited<ReturnType<typeof inspectAdapters>>,
+  https = httpsStatus(options)) {
+  return topology(options,network,adapters,https.row,eligibleAgents(options.config).map(a=>a.id))
 }
 
 function diagnostics(options: ConsoleOptions) {
-  const {config,store,runtime,tunnel} = options
+  const {config,store,runtime} = options
   const browser = browserIssue(options)
   const live = runtime?.()
   const cfg = config.current
   const health = store.health()
   const site = cfg.bridge?.public_origin ?? cfg.tunnel.public_url
-  const issue = managedIssue(config, live?.tunnelProcess)
-  const online = !issue && tunnel?.online
+  const https = httpsStatus(options)
   const validDb = health.foreign_keys && health.journal_mode === 'wal'
   const eligible = eligibleAgents(config)
   const deliveries = store.recentDelegations().flatMap(({ data }) => data.delivery ? [data.delivery] : [])
@@ -167,7 +180,7 @@ function diagnostics(options: ConsoleOptions) {
   const displayed = deliveries.filter(d => d.displayed).length
   const mention = cfg.server.app_mention
   const partial = cfg.egolite.launch === 'start' && !defaultSendConfigured(cfg.egolite.selectors, cfg.egolite.web)
-  return { checks: [
+  return { tunnelStatus: https.tunnelStatus, checks: [
     { id: 'config', label: '配置校验', status: config.paused || config.pendingRestart ? 'blocked' : 'ok',
       detail: config.paused ? '配置未通过校验，已暂停新委派' : config.pendingRestart ? '部分变更等待重启' : '已应用当前配置' },
     { id: 'storage', label: 'SQLite', status: validDb ? 'ok' : 'blocked',
@@ -193,9 +206,7 @@ function diagnostics(options: ConsoleOptions) {
       detail: browser ?? (live?.executor ? '执行器已连接，每次调用仍需核验' :
         live?.blockReason ? hostNotices[live.blockReason] : '尚未连接执行器') },
     { id: 'tunnel', label: 'HTTPS 入口',
-      status: online ? 'ok' : !site && cfg.tunnel.mode === 'off' ? 'off' : 'blocked',
-      detail: (site ? site + ' · ' : '') + (issue ?? (online ? '已确认 HTTPS 入口可回到本机南向服务' :
-        !site ? '未配置公开入口' : '未确认 HTTPS 入口能回到本机南向服务')) },
+      status: https.row.status, detail: (site ? site + ' · ' : '') + https.row.detail },
     { id: 'delivery', label: '最近委派的交付记录',
       status: !deliveries.length ? 'off' : received === deliveries.length ? 'ok' : 'blocked',
       detail: deliveries.length + ' 份交付回执，宿主确认收件 ' + received + ' 份，确认展示 ' + displayed + ' 份' },
@@ -206,11 +217,13 @@ function diagnostics(options: ConsoleOptions) {
 // Evidence covers the recent ledger only. Never infer terminal display or token use.
 export async function deploymentSummary(options: ConsoleOptions) {
   const {config,store,bridge} = options
-  const [status, adapters] = await Promise.all([options.network?.().catch(() => undefined),inspectAdapters(options)])
+  const [status, adapters] = await Promise.all([options.network?.().catch(() => undefined),inspectAdapters(options),
+    !managedIssue(config, options.runtime?.().tunnelProcess) && options.tunnel?.check()])
   const cfg = config.current
   const privateUrl = cfg.bridge?.private_origin
   const {waitingForHandback, online:hostOnline, state:hostState} = browserStatus(options)
   const live = options.runtime?.()
+  const https = httpsStatus(options)
   const rows = store.recentDelegations()
   const received = rows.filter(r => r.data.delivery?.host_received)
   const native = received.filter(r => r.status === 'completed' && r.data.nativeReceived)
@@ -221,17 +234,17 @@ export async function deploymentSummary(options: ConsoleOptions) {
   return sanitize({
     version, administrator:'admin', access:privateUrl ? 'tailnet' : 'local', managementUrl:privateUrl ?? 'http://127.0.0.1:' + cfg.server.control_port + '/',
     remote:!!privateUrl, network:status?.state ?? 'unknown', serve:status?.serve,
-    topology:diagram(options,status ?? {state:'unknown'},adapters),
+    topology:diagram(options,status ?? {state:'unknown'},adapters,https),
     catalogServedAt:live?.catalogServedAt, operationPermissions:'unverified',
     waitingForHandback, hostOnline, hostState, hostVersion:bridge?.devices?.current?.version,
-    tunnel:!managedIssue(config,live?.tunnelProcess) && !!options.tunnel?.online,
+    tunnel:https.tunnel, tunnelStatus:https.tunnelStatus,
     primaryLinked:!!live?.primaryLinked, paused:config.paused || cfg.server.pause_new,
     pendingRestart:config.pendingRestart, agents, defaultDelegation:cfg.server.default_delegation ?? 'manual',
     received:received.length, displayed:received.filter(r => r.data.delivery?.displayed).length,
     verified:native.length > 0,
     next:['check_management_access',
       ...(waitingForHandback ? ['return_control_to_agent'] : !hostOnline ? ['check_browser_host'] : !live?.executor ? ['check_browser_and_account'] : []),
-      ...(!options.tunnel?.online ? ['check_https'] : []),
+      ...(https.tunnelStatus === 'failed' || https.tunnelStatus === 'unconfigured' ? ['check_https'] : []),
       ...(!live?.primaryLinked ? ['check_app_and_claim'] : []),
       ...(native.length ? [] : ['verify_readonly_delegation']),
       'compare_probe_and_original_terminal'],
@@ -256,9 +269,9 @@ export function createConsoleApi(options: ConsoleOptions) {
     inspectedAt = Date.now()
     return adapters
   }
-  function currentDiagram() {
+  function currentDiagram(https = httpsStatus(options)) {
     return diagram(options,checkedAt && Date.now()-checkedAt < 90_000 ? network : {state:'unknown'},
-      Date.now()-inspectedAt < 90_000 ? adapters : [])
+      Date.now()-inspectedAt < 90_000 ? adapters : [], https)
   }
   function readNetwork(force=false) {
     if (!options.network || (!force && Date.now() - checkedAt < 5000)) return
@@ -306,8 +319,14 @@ export function createConsoleApi(options: ConsoleOptions) {
     ...onboarding, config: config.current, configPath: config.configPath, envFile: config.envFile,
   })
   app.get('/hosts', async c => {
+    // Connection discovery is demand-driven. Overview polling only reads the result.
+    if (!managedIssue(config, runtime?.().tunnelProcess)) void options.tunnel?.check()
     const [hosts] = await Promise.all([readAdapters(), readNetwork()])
-    return c.json(clean({available: !!onboarding, hosts, topology:onboarding ? currentDiagram() : undefined, connections: options.network ? connections() : undefined}))
+    const https = httpsStatus(options)
+    return c.json(clean({
+      available: !!onboarding, hosts, connections: options.network ? connections() : undefined,
+      ...(onboarding && { tunnel: https.tunnel, tunnelStatus: https.tunnelStatus, topology: currentDiagram(https) }),
+    }))
   })
   app.post('/device/copy', async c => {
     const { device, challenge } = z.strictObject({
@@ -370,15 +389,14 @@ export function createConsoleApi(options: ConsoleOptions) {
   app.get('/overview', async c => {
     const system = publicStatus(options)
     const live = runtime?.()
-    const issue = managedIssue(config, live?.tunnelProcess)
-    if (!issue) void options.tunnel?.check()
+    const https = httpsStatus(options)
     const recent = store.recentDelegations()
     const payload = {
-      ...system, topology: clean(currentDiagram()), verificationLoop: clean(verificationLoop(store, recent)),
+      ...system, topology: clean(currentDiagram(https)), verificationLoop: clean(verificationLoop(store, recent)),
       setupComplete:engine.setupComplete, connections: clean(connections()), executor: system.connected,
       memory: system.memoryBytes, web: !!live?.web,
       executorIssue: browserIssue(options) ?? (!system.connected && live?.blockReason ? hostNotices[live.blockReason] : undefined),
-      tunnel: !issue && !!options.tunnel?.online, tunnelProcess: live?.tunnelProcess,
+      tunnel: https.tunnel, tunnelStatus: https.tunnelStatus, tunnelProcess: live?.tunnelProcess,
       tabs: live?.tabs, concurrency: live?.concurrency,
       activeSlots: live?.activeSlots, hostTabLimit: live?.hostTabLimit,
       catalogServedAt:live?.catalogServedAt,
