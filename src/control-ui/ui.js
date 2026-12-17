@@ -1,3 +1,22 @@
+import { t } from './i18n.js'
+
+// Only translate known executor notices. Leave task contents and unknown messages intact.
+const notices = new Map([
+  ['请在专用浏览器中核实 Google 登录，完成后恢复执行器。', 'Check your Google sign-in in the dedicated browser, then resume the executor.'],
+  ['Google 要求本人完成验证，网页委派已暂停。', 'Web tasks paused. Complete the Google verification yourself.'],
+  ['Google 提示网络异常流量，网页委派已暂停。请等待限制解除，避免重复刷新。', 'Google detected unusual traffic. Web tasks paused. Wait for the restriction to lift and avoid repeated refreshes.'],
+  ['未找到 Ego Lite 专用空间，请检查浏览器及空间归属。', 'Dedicated Ego Lite space missing. Check the browser and space ownership.'],
+  ['Ego Lite 专用空间当前由用户控制，网页委派已暂停。', 'Web tasks paused while you control the dedicated Ego Lite space.'],
+  ['Host 在线，用户正在控制 Ego Lite。网页任务已暂停，交还给 Agent 后自动恢复。', 'Host online. Web tasks will resume when you return control of Ego Lite to the agent.'],
+  ['Host 在线，Ego Lite 专用空间不可用，请检查浏览器和空间归属。', 'Host online. Dedicated Ego Lite space unavailable. Check the browser and space ownership.'],
+  ['Host 在线，请在专用浏览器中登录 Google。', 'Host online. Sign in to Google in the dedicated browser.'],
+  ['Host 在线，请本人完成 Google 验证。', 'Host online. Complete the Google verification yourself.'],
+  ['Host 在线，Google 提示异常流量，请等待限制解除。', 'Host online. Google detected unusual traffic. Wait for the restriction to lift.'],
+  ['Host 在线，当前 Google 账号与绑定账号不一致，请切回原账号。', 'Host online. Switch back to the linked Google account.'],
+])
+
+export const executorNotice = message => t(message, notices.get(message) ?? message)
+
 // Dynamic values are always text nodes. Never parse task content or configuration as HTML.
 export function el(tag, props, ...children) {
   const node = document.createElement(tag)

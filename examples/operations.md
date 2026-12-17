@@ -1,6 +1,6 @@
 # Operating gemux
 
-Use the [v0.3.2 downloads](https://github.com/tiezbro/gemux/releases/tag/v0.3.2) with this guide. Check `node dist/cli.js --help` and the Host's `--help` for the commands below. If you only have access to one machine, give the [browser prompt](../README.md#browser-prompt) to an agent on the other computer.
+Use the [v0.3.3 downloads](https://github.com/tiezbro/gemux/releases/tag/v0.3.3) with this guide. Check `node dist/cli.js --help` and the Host's `--help` for the commands below. If you only have access to one machine, give the [browser prompt](../README.md#browser-prompt) to an agent on the other computer.
 
 Use Git and Node.js 22.5+ on the development machine. The CLI enables SQLite when needed. For the Host scripts and Hermes, use a runtime that can import `node:sqlite` without a flag, such as Node.js 24. A standalone Host archive includes its own runtime. Start with a dedicated directory outside any working tree. Verify the release checksums before unpacking. From the unpacked portable directory, run the commands below. The npm package provides the same CLI as `gemux`.
 

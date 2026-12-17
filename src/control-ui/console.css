@@ -273,7 +273,7 @@ details pre { margin-top:10px }
 .search-box #query { font-size:14px; padding:4px; border:0; background:none; color:var(--ink) }
 .search-box .circle { width:28px; height:28px; min-height:28px; background:var(--tone); border:0; box-shadow:none }
 .tasks { padding-inline:24px }
-.task-grid { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1.4fr) minmax(0,.94fr) minmax(120px,1fr) minmax(88px,.8fr) 64px 16px; gap:16px; align-items:center }
+.task-grid { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1.4fr) minmax(0,.94fr) minmax(120px,1fr) minmax(var(--status-width,88px),.8fr) 64px 16px; gap:16px; align-items:center }
 .task-header { min-height:42px; border-bottom:1px solid var(--line) }
 .task-header span:last-child,.time { text-align:right }
 .task-row { width:100%; min-height:66px; padding:10px 0; border-radius:0; text-align:left; font-weight:440 }
@@ -406,7 +406,7 @@ progress::-moz-progress-bar { border-radius:6px; background:currentColor }
 }
 @media(max-width:1200px) {
   .shell { width:calc(100% - 68px) }
-  .task-grid { gap:11px; grid-template-columns:minmax(0,2fr) minmax(0,1.35fr) minmax(0,1fr) 106px 85px 63px 15px }
+  .task-grid { gap:11px; grid-template-columns:minmax(0,2fr) minmax(0,1.35fr) minmax(0,1fr) 106px var(--status-width,85px) 63px 15px }
   .tasks { padding-inline:20px }
   .top-tools { gap:7px }
 }
@@ -433,7 +433,7 @@ progress::-moz-progress-bar { border-radius:6px; background:currentColor }
   .rail-item { min-height:43px }
   .rail-item .symbol { width:29px; height:29px }
   .stack { gap:17px }
-  .task-grid { grid-template-columns:minmax(0,2fr) minmax(0,1.3fr) minmax(0,.95fr) 83px 59px 14px }
+  .task-grid { grid-template-columns:minmax(0,2fr) minmax(0,1.3fr) minmax(0,.95fr) var(--status-width,83px) 59px 14px }
   .task-header span:nth-child(4),.progress { display:none }
   .hero-row.with-attention { grid-template-columns:minmax(0,1.7fr) minmax(0,1fr) }
   .with-attention .waves { opacity:.45 }
@@ -724,3 +724,13 @@ progress::-moz-progress-bar { border-radius:6px; background:currentColor }
 .permission-step { background:var(--blueBg); padding:12px 14px; border-radius:13px; font-size:14px }
 .permission-step strong { color:var(--blue) }
 .permission-step p { margin-top:4px }
+
+.language select { min-height:44px; padding:0 12px; border-radius:14px; background:var(--inset); color:var(--text); border:1px solid var(--edge) }
+.login-page { min-height:100svh; display:grid; place-items:center; padding-block:24px }
+.login-card { width:min(100%,420px) }
+.login-card .language { width:auto; padding:0 }
+.login-card .language .label { position:absolute; clip-path:inset(50%) }
+.login-card h1 { margin:28px 0 20px; font-size:26px }
+.login-card .main { margin-top:20px; min-height:46px; width:100% }
+.login-card .red-text { margin-top:12px }
+html:lang(en) { --status-width:125px }

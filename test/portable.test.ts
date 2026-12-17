@@ -17,8 +17,8 @@ test('both published guides include the V3 console screenshots and resolve local
     expect(text).toContain('gemini.google.com')
     expect(text).toContain('Auto Tab Discard')
     for (const view of ['overview', 'connections', 'timeline', 'handoff', 'model', 'checks', 'preferences',
-      'delegation-default', 'wizard', 'network', 'pair', 'connector', 'approve', 'report']) {
-      expect(text).toContain('./assets/readme/' + view + '.png')
+      'delegation-default', 'wizard', 'network', 'pair', 'connector', 'approve', 'report', 'diagnostics', 'verification']) {
+      expect(text).toContain('./assets/readme/' + view + (guide === 'README.md' ? '.en.png' : '.png'))
     }
     for (const [, path] of text.matchAll(/(?:\]\(|(?:src|href)=")\.\/([^\s#")]+)/g)) {
       expect(files.has(path), guide + ' links to missing package file ' + path).toBe(true)

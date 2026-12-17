@@ -6,7 +6,7 @@ export type LanSettings = NonNullable<Config['console']>
 export const assets = new Map<string, string>([
   ['index.html', 'text/html; charset=utf-8'], ['console.css', 'text/css; charset=utf-8'],
   ['gemux.png', 'image/png'],
-  ...['app.js', 'ui.js', 'settings.js', 'overview.js', 'connections.js', 'prompts.js', 'connector-copy.js']
+  ...['app.js', 'i18n.js', 'status.js', 'ui.js', 'settings.js', 'overview.js', 'connections.js', 'prompts.js', 'connector-copy.js']
     .map((name): [string, string] => [name, 'text/javascript; charset=utf-8']),
 ])
 
