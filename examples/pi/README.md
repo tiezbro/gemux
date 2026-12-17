@@ -4,7 +4,7 @@ Use the Pi extension in a trusted, saved Pi conversation outside the worktree. I
 
 ## Setup
 
-1. Install `@tiezbro/gemux@0.3.1` globally with npm or build the checkout with `pnpm build`. Keep the example and `dist/` together.
+1. Install `@tiezbro/gemux@0.3.2` globally with npm or build the checkout with `pnpm build`. Keep the example and `dist/` together.
 2. Configure a dedicated native `pi` agent with `adapter: pi`, a private token reference and only the workspaces you authorize. Run gemux with a connected executor. Keep the upstream MCP listener on loopback.
 3. For this standalone example, pass the dedicated host token through `GEMUX_PI_TOKEN` in a private launcher. Run `pi -e "$(npm root -g)/@tiezbro/gemux/examples/pi/gemux.js"` for a global install. A source build uses the absolute path to `examples/pi/gemux.js`. Keep the token out of prompts, command lines, the project and shell history. The example clears the variable on load. Relaunch through the private launcher to load it again. Other extensions in the same process share this trust boundary.
 4. In a saved Pi session, run `/gemux --readonly Inspect the fixture`. Pi can delay creating a new session file until it records a conversational message. An unsaved session, an untrusted project, or a failed persistence check prevents dispatch.

@@ -400,3 +400,79 @@ test('a confirmed native receipt keeps setup complete after restart with an offl
   expect(restarted.engine.setupComplete).toBe(true)
   expect(restarted.engine.primaryLinked).toBe(true)
 })
+
+test('local handback keeps a heartbeat but no execution or remote clipboard authority', async t => {
+  const onConnect = vi.fn()
+  const { bridge, client } = await fixture(t,{onConnect})
+  await client.heartbeat('handback')
+  await client.heartbeat('handback')
+  expect(bridge.waitingForHandback).toBe(true)
+  expect(bridge.lastHeartbeat).toBeTruthy()
+  expect(bridge.connected).toBe(false)
+  expect(bridge.copyChallenge).toBeUndefined()
+  expect(onConnect).toHaveBeenCalledTimes(1)
+  await client.heartbeat('ready')
+  await client.poll()
+  expect(onConnect).toHaveBeenCalledTimes(2)
+  expect(bridge.connected).toBe(true)
+})
+
+test('handback refuses queued wakes without replay but cannot revoke an assigned wake', async t => {
+  const { bridge, client, daemon, actor, start } = await fixture(t)
+  const pending = daemon.engine.north(actor(0),'delegate_turn',{
+    delegation_id:'queued',prompt:'queued before takeover',mode:'readonly',
+  })
+  await vi.waitFor(()=>expect(bridge.activeSlots).toBe(1))
+  await client.heartbeat('handback')
+  expect(bridge.waitingForHandback).toBe(true)
+  await client.heartbeat('ready')
+  expect(await client.poll()).toBeNull()
+  expect(await pending).toMatchObject({status:'failed'})
+  const job = await start(1,'assigned')
+  await job.confirm()
+  await client.heartbeat('handback')
+  expect(bridge.connected).toBe(false)
+  expect(bridge.activeSlots).toBe(1)
+  await client.fail(job.wake,'DISPATCH_FAILED')
+  expect(await job.pending).toMatchObject({status:'waiting'})
+})
+
+test('a device heartbeat alone cannot grant an execution lease or reenable paused work', async t => {
+  const {bridge,client} = await fixture(t)
+  for (const state of ['unavailable','login','captcha','unusual_traffic','account_mismatch'] as const) {
+    await client.heartbeat(state)
+    expect(bridge.online).toBe(true)
+    expect(bridge.state).toBe(state)
+    expect(await client.poll()).toBeNull()
+    expect(bridge.connected).toBe(false)
+    await client.heartbeat('ready')
+    expect(bridge.connected).toBe(false)
+    await client.poll()
+    expect(bridge.connected).toBe(true)
+  }
+  await expect(client.heartbeat('bogus' as never)).rejects.toThrow()
+})
+
+test('the verification loop requires a successful native read and separate receipt and display evidence', async t => {
+  const { verificationLoop } = await import('../src/control/verification-loop.js')
+  const { start, daemon, actor } = await fixture(t)
+  const store = daemon.engine['store']
+  const evidence = () => verificationLoop(store).steps.map(step => step.status === 'ok')
+  expect(evidence()).toEqual(Array(7).fill(false))
+  const job = await start(0,'loop-test')
+  await job.confirm()
+  expect(evidence()).toEqual([true,false,false,false,false,false,false])
+  await job.tool('claim_turn')
+  await job.tool('batch_read',{items:[{path:'missing.txt'}]})
+  expect(evidence()).toEqual([true,true,true,false,false,false,false])
+  await job.tool('batch_read',{items:[{path:'probe.json'}]})
+  await job.tool('submit_turn',{action:'deliver',operation_id:'reply',body:'private result'})
+  const result = await job.pending as {delivery:{sha256:string}}
+  expect(evidence()).toEqual([true,true,true,true,true,false,false])
+  for (const displayed of [false,true]) {
+    await daemon.engine.north(actor(0),'delegate_turn',{ action:'acknowledge', delegation_id:'loop-test',
+      receipt_sha256:result.delivery.sha256, displayed })
+    expect(evidence()).toEqual([true,true,true,true,true,true,displayed])
+  }
+  expect(JSON.stringify(verificationLoop(store))).not.toMatch(/private result|probe.json|unique0/)
+})

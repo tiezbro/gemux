@@ -63,9 +63,11 @@ async function observe({ action, editor, accountLink, modelButton, appMention, e
     return error('PAGE_CAPTCHA')
   }
   const owner = () => {
-    const ids = [...document.querySelectorAll(accountLink)]
-    if (ids.length !== 1 || all('a,button').some(e => /^(登录|Sign in)$/i.test(e.innerText.trim()))) return
-    return ids[0].getAttribute('aria-label')?.match(/[\w.+-]+@[\w.-]+/i)?.[0].toLowerCase()
+    if (all('a,button').some(e => /^(登录|Sign in)$/i.test(e.innerText.trim()))) return
+    // Gemini may render several controls for the same signed-in account.
+    const emails = new Set(all(accountLink).map(e =>
+      e.getAttribute('aria-label')?.match(/[\w.+-]+@[\w.-]+/i)?.[0].toLowerCase()))
+    if (emails.size === 1) return emails.values().next().value
   }
   const email = owner()
   if (!email) return error('PAGE_LOGIN')
@@ -76,7 +78,8 @@ async function observe({ action, editor, accountLink, modelButton, appMention, e
   if (action === 'account') return {account}
   const chatId = route[1]
   const fresh = action === 'receipt' && !expected.chatId
-  if (account !== expected.account || (fresh ? !chatId : chatId !== expected.chatId)) return error('PAGE_MISMATCH')
+  if (account !== expected.account) return {error:'PAGE_MISMATCH',accountMismatch:true}
+  if (fresh ? !chatId : chatId !== expected.chatId) return error('PAGE_MISMATCH')
   const box = one(editor)
   const buttons = all('button')
   const permission = /^(始终允许|一律允许|仅允许一次|允许一次|Always allow|Allow once)$/i
@@ -222,7 +225,7 @@ async function check(page, req, action, files) {
     action, editor, accountLink, modelButton, appMention,
     expected:{account,chatId,boundMode,queries,mode,model,names,fresh:req.fresh}, intent,
   })
-  if (state.error) fail(state.error,action,page.label)
+  if (state.error) fail(state.error,state.accountMismatch?'account':action,page.label)
   if (state.query !== undefined) {
     const queryHash = sha(state.query)
     const expected = action === 'receipt' ? sha(text) : req.queryHash
@@ -522,7 +525,7 @@ async function inspectHome(task,req,checkOwner) {
   const trusted=t=>t.openedBy==='agent' && /^p[1-9]\d*$/.test(t.label)
   // Handback may leave the old home on Gemini settings. A pinned Host
   // can add a fresh page beside it, never navigate the old tab or a draft.
-  const companion=t=>trusted(t) && (conversation(t.url) || (account && (
+  const companion=t=>trusted(t) && (conversation(t.url) || ((account || (req.op==='setup' && req.paired===true)) && (
     /^chrome:\/\/newtab\/?$/.test(t.url) ||
     (URL.canParse(t.url) && new URL(t.url).origin===origin && !isHome(t)))))
   const homes=tabs.filter(isHome)

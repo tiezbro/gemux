@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { taskModelLabels } from './ego-worker.mjs'
-import { discoverHosts, pairRemote, readRemote, resumePair, validOrigin } from './host-pair.mjs'
+import { discoverHosts, pairRemote, readRemote, resumePair, saveRemoteAccount, validOrigin } from './host-pair.mjs'
 
 const log = record => console.log(JSON.stringify({time:new Date().toISOString(),...record}))
 const tabLimit = 7 // One of Ego's eight page slots is reserved for account pairing.
@@ -26,7 +26,7 @@ const human = {
 const pageLabel = label => /^p[1-9]\d*$/.test(label) ? label : undefined
 const humanPrompt = (space,reason,label) => ({
   event:'needs-human',space:Number(space),label:pageLabel(label),reason,
-  hint:human[reason]+' 已暂停此空间的浏览器操作和新派单，处理后请重新启动受控宿主。',
+  hint:human[reason]+' 已暂停此空间的浏览器操作和新派单，处理后请交还给 Agent，常驻宿主将重新核实。',
 })
 const diagnostics = new Set([...Object.keys(human),'PRIVATE_KEY_REQUIRED','PAGE_MISMATCH','PAGE_APPROVAL','PAGE_DRAFT',
   'PAGE_NOT_READY','PAGE_CAPACITY','EGO_UNAVAILABLE','EGO_PAGE_UNRESPONSIVE','EGO_PAGE_EVALUATION_TIMED_OUT',
@@ -136,7 +136,7 @@ export function createEgoPort({space,account,anchor,drive,event=log,named=false,
       .catch(()=>event({event:'receipt-save-failed'}))
     return saving
   }
-  let paused, waitingForHandback=false
+  let paused, waitingForHandback=false, pauseState
   function ensureRunning() { if (paused) throw failure(paused.startsWith('EGO_SPACE_')?'PAGE_APPROVAL':paused) }
   let queue = Promise.resolve()
   // Gemini can synchronize drafts between new tabs. Hold the composer from
@@ -189,10 +189,12 @@ export function createEgoPort({space,account,anchor,drive,event=log,named=false,
         phase=input.op
         return await drive(input)
       } catch (e) {
-        if (!paused && Object.hasOwn(human,e?.code)) {
+        if (!paused && (Object.hasOwn(human,e?.code) || (named && e?.code==='PAGE_MISMATCH' && e.phase==='account'))) {
+          pauseState=browserState(e)
           paused=e.code
           waitingForHandback=named && paused==='EGO_SPACE_NOT_OWNED' && e.phase==='handback'
-          if (waitingForHandback) event({event:'waiting-for-handback',space:Number(space),
+          if (pauseState==='account_mismatch') event({event:'account-mismatch',space:Number(space)})
+          else if (waitingForHandback) event({event:'waiting-for-handback',space:Number(space),
             hint:'请在专用空间点击「交还给 Agent」，宿主将在核实账号后自动恢复。'})
           else event(named && paused==='EGO_SPACE_MISSING'
             ? {event:'space-lost',space:Number(space)} : humanPrompt(space,paused,e.label??input.page))
@@ -257,7 +259,8 @@ export function createEgoPort({space,account,anchor,drive,event=log,named=false,
     get size() { return tabs.size },
     get paused() { return !!paused },
     get blockReason() { return paused },
-    async poll(bridge,{pending=false,allowClaim=true,signal}={}) {
+    get pauseState() { return pauseState },
+    async poll(bridge,{pending=false,allowClaim=true,signal,presence}={}) {
       if (!paused && allowClaim && !signal?.aborted) {
         try {
           const state=await run({op:'space'})
@@ -265,13 +268,16 @@ export function createEgoPort({space,account,anchor,drive,event=log,named=false,
         } catch {
           // A CLI timeout proves neither ownership nor permanent removal.
           // Keep only an already issued lease; retry just the metadata check.
+          await presence?.update(pauseState??'unavailable')
           if (!paused) {
             if (pending) await bridge.archived([],tabs.size)
             throw failure('EGO_SPACE_PROBE_FAILED')
           }
         }
-        if (!paused && !signal?.aborted) return bridge.poll(tabLimit,true)
+        if (!paused && !signal?.aborted) await presence?.update('ready')
+        if (!paused && !signal?.aborted) return bridge.poll(tabLimit)
       }
+      if (paused) await presence?.update(pauseState)
       if (pending) await bridge.archived([],tabs.size)
       return null
     },
@@ -436,6 +442,12 @@ async function exists(path) {
   catch (e) { if(e.code==='ENOENT') return false; throw e }
 }
 
+function checkedAccount(ready,expected) {
+  if (!Number.isSafeInteger(ready.space) || ready.space<1 || !pageLabel(ready.anchor) ||
+      !/^[a-f0-9]{64}$/.test(ready.account) || (expected && expected!==ready.account)) throw failure('PAGE_MISMATCH')
+  return ready.account
+}
+
 // This is a finite bootstrap, never the job polling loop. Tailscale and
 // service credentials stay in the parent, outside Ego's script environment.
 export async function setupHost({key,name,remote,url,install,signal},
@@ -448,22 +460,28 @@ export async function setupHost({key,name,remote,url,install,signal},
     if (!/^[a-f0-9]{64}$/.test(await secret(key))) throw failure('INVALID_BRIDGE_TOKEN')
     if (await exists(key+'.account')) account=await secret(key+'.account')
   }
-  const ready=await launch(0,{op:'setup',name,account}).catch(e=>{
-    if (Object.hasOwn(human,e.code)) event({...humanPrompt(0,e.code,e.label),
-      hint:human[e.code]+' 处理后在原空间保留空白 Gemini 首页，点击「交还给 Agent」，再运行相同的初始化命令。'})
-    throw e
-  })
-  if (!Number.isSafeInteger(ready.space) || ready.space<1 || !pageLabel(ready.anchor) ||
-      !/^[a-f0-9]{64}$/.test(ready.account) || (account && account!==ready.account)) throw failure('PAGE_MISMATCH')
+  const verifyAccount=async()=>{
+    const ready=await launch(0,{op:'setup',name,account}).catch(e=>{
+      if (Object.hasOwn(human,e.code)) event({...humanPrompt(0,e.code,e.label),
+        hint:human[e.code]+' 处理后在原空间保留空白 Gemini 首页，点击「交还给 Agent」，再运行相同的初始化命令。'})
+      throw e
+    })
+    signal?.throwIfAborted()
+    return checkedAccount(ready,account)
+  }
+  if (!remote) await pinAccount(key,await verifyAccount(),true)
+  else if (!device) await pairRemote({remote,key,account:null,event,signal,verifyAccount},pairing)
+  else {
+    if (account) await verifyAccount()
+    if (await exists(key+'.pending')) await resumePair({remote,key,event,signal},pairing)
+  }
   signal?.throwIfAborted()
-  if (!remote) await pinAccount(key,ready.account,true)
-  else if (!device) await pairRemote({remote,key,account:ready.account,event,signal},pairing)
-  else if (await exists(key+'.pending')) await resumePair({remote,key,event,signal},pairing)
-  signal?.throwIfAborted()
+  const awaitingAccount=!!remote && !account && (await readRemote(key,remote)).account===null
   const service=install ? await installer({key,name,remote,url}) : undefined
-  event({event:'setup-ready',mode:remote?'remote':'local',reused:!!account,
+  event({event:'setup-ready',mode:remote?'remote':'local',reused:!!device || !!account,awaitingAccount,
     service:service?.active?'active':'not-checked',
-    hint:install?'请在连接页核实 Host 心跳和真实委派。':'使用相同参数加 --install-service 注册用户后台服务。'})
+    hint:!install?'使用相同参数加 --install-service 注册用户后台服务。':
+      awaitingAccount?'设备已配对。请在专用空间核实 Google 账号、关联应用和权限，交还给 Agent 后自动绑定。':'请在连接页核实 Host 心跳和真实委派。'})
 }
 
 async function main() {
@@ -514,38 +532,102 @@ async function main() {
     const port=createEgoPort({space:v.space,anchor:v.anchor,account,drive})
     return serve(bridge,port,stop,v,runGeminiHost)
   }
-  const account=device?.account??await secret(v.key+'.account')
-  if (!/^[a-f0-9]{64}$/.test(account)) throw failure('PRIVATE_KEY_REQUIRED')
-  const receipts=receiptStore(v.key+'.pages',token,name,account)
-  // Only restart the idle control loop. Never retry a wake, a send or a tool
-  // call. Old jobs and their release callbacks have settled before re-entry.
-  let delay=1500
-  while (!stop.signal.aborted) {
-    try {
-      const port=await connectEgo({name,account,receipts})
-      log({event:'space-verified',space:port.space})
-      await serve(bridge,port,stop,v,runGeminiHost)
-      if (v.once || (!port.recoverable && !port.waitingForHandback)) return
-      delay=1500
-    } catch(e) {
-      // During explicit user control, home() reads the space list only.
-      // Never call takeOverTaskSpace or bind a user-owned space.
-      const waiting=e.code==='EGO_SPACE_NOT_OWNED' && e.phase==='handback'
-      if (v.once || (!waiting && !delayed(e.code) && !['EGO_UNAVAILABLE','EGO_SPACE_MISSING','EGO_SPACE_PROBE_FAILED'].includes(e.code))) {
-        if (Object.hasOwn(human,e.code)) {
-          log(humanPrompt(0,e.code,e.label))
-          await bridge.blocked(e.code).catch(()=>{})
-        }
-        throw e
-      }
-      log({event:'space-retry',reason:safeCode(e)})
+  const localAccount=device?undefined:await secret(v.key+'.account')
+  const version=spawnSync('ego-browser',['--version'],{encoding:'utf8',timeout:2500,maxBuffer:4096})
+  const browserVersion=version.status===0?(version.stdout+'\n'+version.stderr).match(/^ego-browser (\d+(?:\.\d+){1,5})\s*$/m)?.[1]:undefined
+  return serveNamed(bridge,stop,{...v,browserVersion},runGeminiHost,()=>connectDevice({name,device,key:v.key,bridge,token,localAccount}))
+}
+
+export async function connectDevice({name,device,key,bridge,token,localAccount},launch=runEgo,event=log) {
+  if (device?.account===null) {
+    const observed=checkedAccount(await launch(0,{op:'setup',name,paired:true}))
+    try { await bridge.bindAccount(observed) }
+    catch(e) {
+      if (e.code==='DEVICE_MISMATCH') throw Object.assign(failure('PAGE_MISMATCH'),{phase:'account'})
+      throw failure('HOST_UNREACHABLE')
     }
-    await sleep(delay,undefined,{signal:stop.signal}).catch(()=>{})
-    delay=Math.min(30_000,delay*2)
+    await saveRemoteAccount(key,device,observed)
+    device.account=observed
+    event({event:'account-bound'})
+  }
+  const account=device?.account??localAccount
+  if (!/^[a-f0-9]{64}$/.test(account)) throw failure('PRIVATE_KEY_REQUIRED')
+  const receipts=receiptStore(key+'.pages',device?.token??token,name,account)
+  return connectEgo({name,account,receipts},launch,event)
+}
+
+function browserState(error) {
+  if (error.code==='EGO_SPACE_NOT_OWNED' && error.phase==='handback') return 'handback'
+  if (error.code==='PAGE_MISMATCH' && error.phase==='account') return 'account_mismatch'
+  if (error.code==='PAGE_LOGIN') return 'login'
+  if (error.code==='PAGE_CAPTCHA') return 'captcha'
+  if (error.code==='PAGE_UNUSUAL_TRAFFIC') return 'unusual_traffic'
+  return 'unavailable'
+}
+
+// A browser call may last longer than the device lease. Serialize heartbeats
+// independently and coalesce timer ticks so a stalled link cannot build a queue.
+function devicePresence(bridge,stop,v) {
+  let state='unavailable',accountVerifiedAt,queued=false,chain=Promise.resolve()
+  const send=()=>{
+    if (queued || stop.signal.aborted) return chain
+    queued=true
+    chain=chain.then(async()=>{
+      queued=false
+      if (stop.signal.aborted) return
+      try {
+        await bridge.heartbeat(state,{browserVersion:v.browserVersion,spaceName:v['space-name'],accountVerifiedAt})
+      } catch(e) { log({event:'bridge-unavailable',reason:safeCode(e)}) }
+    })
+    return chain
+  }
+  const timer=setInterval(send,5000)
+  send()
+  return {
+    verified(){accountVerifiedAt=Date.now()},
+    update(next){
+      if (['login','captcha','unusual_traffic','account_mismatch'].includes(next)) accountVerifiedAt=undefined
+      if (state===next) return
+      state=next
+      return send()
+    },
+    close(){clearInterval(timer);return chain},
   }
 }
 
-export async function serve(bridge,port,stop,v,runGeminiHost) {
+export async function serveNamed(bridge,stop,v,runGeminiHost,connect,wait=sleep) {
+  const presence=devicePresence(bridge,stop,v)
+  try {
+    // Retry only idle browser verification. No wake, send or tool call is replayed.
+    let delay=1500
+    while (!stop.signal.aborted) {
+      let state
+      try {
+        const port=await connect()
+        presence.verified()
+        log({event:'space-verified',space:port.space})
+        await serve(bridge,port,stop,v,runGeminiHost,presence)
+        if (v.once || !port.paused) return
+        state=port.pauseState
+      } catch(e) {
+        if (v.once || (!Object.hasOwn(human,e.code) && !delayed(e.code) &&
+            !['EGO_UNAVAILABLE','HOST_UNREACHABLE','EGO_SPACE_PROBE_FAILED','PAGE_MISMATCH','PAGE_DRAFT',
+              'PAGE_NOT_READY','PAGE_CAPACITY','PAGE_APPROVAL','BROWSER_OPERATION'].includes(e.code))) throw e
+        state=browserState(e)
+        if (state!=='handback') log({event:'space-retry',reason:safeCode(e)})
+      }
+      await presence.update(state)
+      // While delegated, home() reads only the space list. Slow retries for
+      // unavailable browsers and login challenges do not interrupt heartbeats.
+      await wait(state==='handback'?5000:delay,undefined,{signal:stop.signal}).catch(e=>{
+        if (!stop.signal.aborted) throw e
+      })
+      delay=state==='handback'?1500:Math.min(30_000,delay*2)
+    }
+  } finally { await presence.close() }
+}
+
+export async function serve(bridge,port,stop,v,runGeminiHost,presence) {
   const limit=v.once?Number(v.once):Infinity
   const jobs=new Map()
   let count=0, failures=0, paired=false, retirement, nextSweep=0
@@ -553,7 +635,7 @@ export async function serve(bridge,port,stop,v,runGeminiHost) {
   while (!stop.signal.aborted && ((!port.paused && count<limit) || jobs.size)) {
     try {
       // Once the requested jobs are running, maintain the lease without taking another wake.
-      const job=await port.poll(bridge,{pending:jobs.size>0,allowClaim:count<limit,signal:stop.signal})
+      const job=await port.poll(bridge,{pending:jobs.size>0,allowClaim:count<limit,signal:stop.signal,presence})
       if (stop.signal.aborted || (port.paused && !jobs.size)) break
       if (!paired) log({event:'paired'})
       paired=true
@@ -587,8 +669,10 @@ export async function serve(bridge,port,stop,v,runGeminiHost) {
     if (!stop.signal.aborted && (jobs.size || (!port.paused && count<limit))) await sleep(jobs.size?850:5000)
   }
   await Promise.allSettled([...jobs.values(),retirement])
-  if (port.blockReason && (!port.recoverable || v.once)) await bridge.blocked(port.blockReason).catch(()=>{})
-  if (port.paused && (v.once || (!port.recoverable && !port.waitingForHandback))) process.exitCode=1
+  if (v.once || (!presence && !port.recoverable && !port.waitingForHandback)) {
+    if (Object.hasOwn(human,port.blockReason)) await bridge.blocked(port.blockReason).catch(()=>{})
+    if (port.paused) process.exitCode=1
+  }
 }
 
 if (process.argv[1] && process.argv[1]!=='-' && pathToFileURL(realpathSync(process.argv[1])).href===import.meta.url) {

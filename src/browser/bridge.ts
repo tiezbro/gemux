@@ -5,7 +5,7 @@ import { toolError } from '../mcp/results.js'
 import { fixedChecks, type HostCheck } from '../gatekeeper/host-check.js'
 import type { TurnDispatcher, Wake, WebContext } from './dispatcher.js'
 import type { PageStore } from './pages.js'
-import { hostBlocks, type HostBlock, type BridgeJob, type BridgeReply } from './bridge-client.js'
+import { hostStates, hostBlocks, type HostBlock, type BridgeJob, type BridgeReply } from './bridge-client.js'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { HostPairs } from './host-pairs.js'
 import type { ConnectorClaim } from '../hosts/connector-claim.js'
@@ -40,11 +40,19 @@ const host = { channel: z.string().regex(/^[a-f0-9]{64}$/) }
 const stage = { ...host, stage_id: z.string().min(1).max(128), binding_id: z.string().min(1).max(128) }
 const page = { ...stage, pageId: z.string().regex(/^[a-zA-Z0-9_.:-]{1,256}$/) }
 const chat = { ...page, chatId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) }
+const heartbeat = z.strictObject({
+  op: z.literal('heartbeat'), ...host, state: z.enum(hostStates),
+  browserVersion: z.string().max(48).regex(/^\d+(\.\d+){1,5}$/).optional(),
+  spaceName: z.string().min(1).max(100).regex(/^[^\x00-\x1f]+$/).optional(),
+  accountVerifiedAt: z.int().positive().optional(),
+})
 const message = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('connector-request'), ...host }),
   z.strictObject({ op: z.literal('connector-claim'), ...host, id: z.string().regex(/^[a-f0-9]{24}$/) }),
   z.strictObject({ op:z.literal('clipboard-result'), ...host, id:z.string().regex(/^[a-f0-9]{24}$/), copied:z.boolean() }),
   z.strictObject({ op: z.literal('blocked'), ...host, reason: z.enum(hostBlocks) }),
+  heartbeat,
+  z.strictObject({ op: z.literal('bind-account'), ...host, account:z.string().regex(/^[a-f0-9]{64}$/) }),
   z.strictObject({ op: z.literal('poll'), ...host, clipboard:z.literal(true).optional(), tabLimit: z.int().min(1).max(4096).optional() }),
   z.strictObject({ op: z.literal('arm'), ...page }),
   z.strictObject({ op: z.literal('archived'), ...host, bindingIds: z.array(stage.binding_id).max(512), tabs: z.int().min(0).max(4096).optional() }),
@@ -150,7 +158,7 @@ export class HostBridge implements TurnDispatcher {
     try {
       if (!pairs || !identity || req.headers.origin || req.headers.referer) throw problem('FORBIDDEN')
       if (req.url === '/host/discover' && req.method === 'GET') {
-        res.end(JSON.stringify({ service:'gemux', protocol:1 }))
+        res.end(JSON.stringify({ service:'gemux', protocol:1, deferredAccount:true }))
         return
       }
       if (req.url === '/host/pair' && req.method === 'POST' && req.headers['content-type'] === 'application/json') {
@@ -188,7 +196,17 @@ export class HostBridge implements TurnDispatcher {
   get capacity() { return Math.min(this.options.capacity ?? 6, this.tabLimit ?? Infinity) }
   get tabCount() { return this.connected ? this.managedTabs : undefined }
   get activeSlots() { return this.live.size }
-  get connected() { return !!this.endpoint && !!this.channel && Date.now() - this.seen < lifetime }
+  private presence?: z.infer<typeof heartbeat>
+  private polledAt = 0
+  get online() { return !!this.endpoint && !!this.channel && Date.now() - this.seen < lifetime }
+  get state() { return this.online ? this.presence?.state ?? 'unknown' : 'offline' }
+  get waitingForHandback() { return this.state === 'handback' }
+  get connected() { return this.online && this.polledAt > 0 && Date.now() - this.polledAt < lifetime }
+  get browserEvidence() {
+    if (!this.presence || !this.online) return
+    const { browserVersion, spaceName, accountVerifiedAt } = this.presence
+    return { browserVersion, spaceName, accountVerifiedAt }
+  }
   get url() { return this.endpoint?.url }
 
   async listen({ port }: { port: number }) {
@@ -262,15 +280,28 @@ export class HostBridge implements TurnDispatcher {
     this.notify(flight, 'lost')
   }
 
+  private stopPolling() {
+    this.polledAt = 0
+    this.acceptsClipboard = false
+    this.connector?.cancelResident()
+    // Already assigned work retains its own deadline. A queued wake that
+    // was never sent must not be picked up after control returns.
+    for (const flight of this.live.values()) {
+      if (!flight.channel) this.lose(flight, 'WEB_UNAVAILABLE')
+    }
+  }
+
   private expire() {
-    if (!this.connected && this.channel) {
+    if (!this.online && this.channel) {
+      this.presence = undefined
+      this.polledAt = 0
       this.channel = undefined
       this.managedTabs = undefined
       this.hostLimit = undefined
       this.acceptsClipboard = false
       this.connector?.cancelResident()
       for (const flight of this.live.values()) this.lose(flight, 'DISPATCH_FAILED')
-    }
+    } else if (this.polledAt && !this.connected) this.stopPolling()
   }
 
   async finish(wake: Wake) {
@@ -303,15 +334,27 @@ export class HostBridge implements TurnDispatcher {
   }
 
   private current(flight: Flight) {
-    return this.connected && !flight.lost && flight.channel === this.channel &&
+    return this.online && !flight.lost && flight.channel === this.channel &&
       this.live.get(flight.job.stage_id) === flight && Date.now() < flight.wake.deadline
+  }
+
+  private heartbeat(msg: z.infer<typeof heartbeat>) {
+    if (this.channel && this.channel !== msg.channel) throw problem('BRIDGE_IN_USE')
+    this.presence = msg
+    this.channel = msg.channel
+    this.seen = Date.now()
+    this.lastBlock = undefined
+    // Device health carries no wake or clipboard capability. The normal
+    // executor poll must independently establish and renew its lease.
+    if (msg.state !== 'ready') this.stopPolling()
   }
 
   private poll(channel: string, tabLimit?: number, clipboardKey?: string) {
     if (this.channel && this.channel !== channel) throw problem('BRIDGE_IN_USE')
-    const first = !this.channel
+    if (this.presence && this.presence.state !== 'ready') return null
+    const first = !this.connected
     this.lastBlock = undefined
-    this.seen = Date.now()
+    this.polledAt = this.seen = Date.now()
     this.channel = channel
     if (tabLimit !== undefined) this.hostLimit = tabLimit
     if (first) this.options.onConnect?.()
@@ -334,6 +377,18 @@ export class HostBridge implements TurnDispatcher {
     if (!parsed.success) throw problem('INVALID_REQUEST')
     const msg = parsed.data
     this.expire()
+    const pairs = this.options.pairs
+    if (msg.op === 'bind-account') {
+      if (!remoteKey || !pairs) throw problem('FORBIDDEN')
+      pairs.bindAccount(remoteKey,msg.account)
+      return {bound:true}
+    }
+    if (pairs?.awaitingAccount) {
+      if (msg.op === 'heartbeat') return this.heartbeat({
+        ...msg, state:msg.state === 'ready' ? 'login' : msg.state, accountVerifiedAt:undefined,
+      })
+      if (msg.op !== 'blocked') throw problem('ACCOUNT_REQUIRED')
+    }
     if (msg.op === 'connector-request' || msg.op === 'connector-claim') {
       const device = this.devices?.current
       if (!remoteKey || !device || device.local || !this.connector) throw problem('FORBIDDEN')
@@ -349,6 +404,7 @@ export class HostBridge implements TurnDispatcher {
       this.expire()
       return
     }
+    if (msg.op === 'heartbeat') return this.heartbeat(msg)
     if (msg.op === 'poll') return this.poll(msg.channel, msg.tabLimit, msg.clipboard && remoteKey)
     if (msg.op === 'clipboard-result') {
       const device = this.devices?.current

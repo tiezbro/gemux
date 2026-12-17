@@ -1,3 +1,3 @@
 name: gemux
-version: 0.3.1
+version: 0.3.2
 description: "Delegate to Gemini through the local gemux service from a Hermes session."

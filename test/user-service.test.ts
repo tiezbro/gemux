@@ -3,6 +3,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { expect, onTestFinished, test } from 'vitest'
+import { bootstrap } from '../src/hosts/bootstrap.js'
 import { parseConfig } from '../src/config/schema.js'
 import { applyHostChange, discoverHosts, previewHostChange } from '../src/hosts/onboard.js'
 
@@ -177,6 +178,32 @@ test.each(['omp', 'hermes'] as const)('offers migration of the exact pre-service
   expect(done.needsMigration).toBe(false)
   expect(readFileSync(legacy.path, 'utf8')).toContain('/current/examples/' + host)
   expect((await previewHostChange(options, request)).changed).toBe(false)
+})
+
+test.each(['omp', 'hermes'] as const)('fresh %s setup can follow the service hint without rotating credentials', async agent => {
+  const f = fixture(process.platform === 'darwin' ? 'darwin' : 'linux')
+  const directory = join(f.home, '.gemux-local')
+  const project = join(f.home, 'project')
+  mkdirSync(project)
+  mkdirSync(join(f.home, 'bin'))
+  writeFileSync(join(f.home, 'bin', agent), '#!/bin/sh\nexit 1\n', { mode: 0o700 })
+  const run = (apply?: string) => bootstrap({ agent, project, directory, apply,
+    publicOrigin: 'https://demo.example.invalid', privateOrigin: 'https://demo.tail.ts.net:8443',
+  }, { home: f.home, cliPath: join(f.source, 'dist/cli.js'), searchPath: [] })
+  const first = await run()
+  expect(first.adapter).toBe('install')
+  await run(first.revision)
+  const envFile = join(directory, 'credentials.env')
+  const credentials = readFileSync(envFile)
+  const service = f.run('install', '--config', join(directory, 'gemux.yaml'), '--env-file', envFile,
+    '--state-dir', join(directory, 'state'))
+  expect(service.next).toContain('preview_existing_setup_before_agent_reload')
+  const migration = await run()
+  expect(migration.adapter).toBe('migrate')
+  await expect(run(first.revision)).rejects.toMatchObject({ code: 'CONFIG_CONFLICT' })
+  await expect(run(migration.revision)).resolves.toMatchObject({ created: false, status: 'applied' })
+  await expect(run()).resolves.toMatchObject({ adapter: 'reuse', changed: false })
+  expect(readFileSync(envFile)).toEqual(credentials)
 })
 
 test('an unsafe or missing adapter cannot replace the active service', () => {

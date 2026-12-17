@@ -121,6 +121,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       stateDir, config, engine, store, bridge, network: () => tailscaleStatus({mcpPort: server.public_port}),
       tunnel: tunnelHealth, autostart: options.autostart, onboarding: options.onboarding,
       runtime: () => ({
+        catalogServedAt: listeners?.catalogServedAt,
+        northRunning: listeners?.northRunning, southRunning: listeners?.southRunning,
         executor: bridge ? bridge.connected : !!dispatcher, blockReason: bridge?.blockReason,
         web: bridge ? bridge.connected : !!pages, concurrency: dispatcher?.capacity,
         browserRunning: browser?.running, hostTabLimit: bridge?.hostTabLimit, tunnelProcess: managedTunnel?.status,

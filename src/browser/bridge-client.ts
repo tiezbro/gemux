@@ -7,6 +7,8 @@ import { privateHosts } from '../hosts/host-pair.js'
 import type { Wake } from './dispatcher.js'
 import type { ResolvedWebPreferences } from './preferences.js'
 
+export const hostStates = ['ready','handback','unavailable','login','captcha','unusual_traffic','account_mismatch'] as const
+export type HostState = typeof hostStates[number]
 export const hostBlocks = ['PAGE_LOGIN', 'PAGE_CAPTCHA', 'PAGE_UNUSUAL_TRAFFIC', 'EGO_SPACE_MISSING', 'EGO_SPACE_NOT_OWNED'] as const
 export type HostBlock = typeof hostBlocks[number]
 
@@ -18,6 +20,7 @@ export type BridgeJob = Omit<Wake, 'executor' | 'stage_id'> & {
   preferences: ResolvedWebPreferences
   appMention: string
 }
+type ClipboardDelivery = { clipboard:string; id:string; until:number }
 export interface BridgeReply {
   isError: boolean
   structuredContent: Record<string, unknown>
@@ -204,14 +207,47 @@ export class BridgeClient {
   /** Poll even during model generation to maintain exclusive host ownership. */
   async poll(tabLimit?: number, acceptCopy = false): Promise<BridgeJob | null> {
     const clipboard = !!this.#peer && acceptCopy
-    const result = await this.#rpc<BridgeJob | null | { clipboard:string; id:string; until:number }>(
+    const result = await this.#rpc<BridgeJob | null | ClipboardDelivery>(
       'poll', undefined, { tabLimit, clipboard:clipboard || undefined })
     if (!result || !('clipboard' in result)) return result
-    if (!clipboard || !/^[a-f0-9]{24}$/.test(result.id) || !Number.isSafeInteger(result.until) ||
+    if (!clipboard) throw problem('CONNECTOR_EXPIRED')
+    await this.#receiveClipboard(result)
+    return null
+  }
+
+  async bindAccount(account: string): Promise<void> {
+    if (!this.#peer || !/^[a-f0-9]{64}$/.test(account)) throw problem('DEVICE_MISMATCH')
+    const result = await this.#rpc<{bound:boolean}>('bind-account',undefined,{account})
+    if (result?.bound !== true) throw problem('DEVICE_MISMATCH')
+  }
+
+  /** Device presence never claims a job or accepts a clipboard delivery. */
+  async heartbeat(state: HostState, details: {
+    browserVersion?: string; spaceName?: string; accountVerifiedAt?: number
+  } = {}): Promise<void> {
+    if (!hostStates.includes(state)) throw problem('INVALID_REQUEST')
+    try {
+      const {browserVersion,spaceName,accountVerifiedAt} = details
+      await this.#rpc<void>('heartbeat', undefined, { state,browserVersion,spaceName,accountVerifiedAt })
+    } catch (error) {
+      // Only an authenticated legacy refusal allows a downgrade. Old servers
+      // use polls for readiness; while paused send a non-claiming notice.
+      if ((error as {code?:string})?.code !== 'INVALID_REQUEST') throw error
+      if (state === 'ready') return
+      const legacy: Record<Exclude<HostState,'ready'>,HostBlock> = {
+        handback:'EGO_SPACE_NOT_OWNED', unavailable:'EGO_SPACE_MISSING',
+        login:'PAGE_LOGIN', captcha:'PAGE_CAPTCHA', unusual_traffic:'PAGE_UNUSUAL_TRAFFIC',
+        account_mismatch:'PAGE_LOGIN',
+      }
+      await this.blocked(legacy[state])
+    }
+  }
+
+  async #receiveClipboard(result: ClipboardDelivery) {
+    if (!/^[a-f0-9]{24}$/.test(result.id) || !Number.isSafeInteger(result.until) ||
         result.until <= Date.now()) throw problem('CONNECTOR_EXPIRED')
     const copied = await copySealedConnector(result.clipboard,this.#key,this.#channel,result.id).then(()=>true,()=>false)
     await this.#rpc('clipboard-result',undefined,{id:result.id,copied})
-    return null
   }
   blocked(reason: HostBlock) { return this.#rpc<void>('blocked', undefined, { reason }) }
   arm(job: BridgeJob, pageId: string) { return this.#rpc<BridgeArm>('arm', job, { pageId }) }

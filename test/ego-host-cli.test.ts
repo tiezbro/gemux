@@ -544,3 +544,18 @@ it('does not reuse a receipt from another account, dedicated space, or tampered 
   await writeFile(file,(await readFile(file,'utf8')).replace('original','wrong'))
   await expect(store.load()).rejects.toThrow('PAGE_MISMATCH')
 })
+
+it('reports a changed account but does not treat unrelated page mismatches as logout',async()=>{
+  const {createEgoPort}=await import('../scripts/ego-host.mjs' as string)
+  const drive=vi.fn().mockRejectedValueOnce(Object.assign(Error(),{code:'PAGE_MISMATCH',phase:'open'}))
+    .mockRejectedValueOnce(Object.assign(Error(),{code:'PAGE_MISMATCH',phase:'account'}))
+  const port=createEgoPort({space:12,account,anchor:'p1',drive,event:vi.fn(),named:true})
+  await expect(port.open(base)).rejects.toThrow()
+  expect(port.paused).toBe(false)
+  await expect(port.open(base)).rejects.toThrow()
+  const bridge={poll:vi.fn()}
+  const presence={update:vi.fn()}
+  await port.poll(bridge,{presence})
+  expect(bridge.poll).not.toHaveBeenCalled()
+  expect(presence.update).toHaveBeenCalledWith('account_mismatch')
+})

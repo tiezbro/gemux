@@ -109,8 +109,10 @@ export class Sessions {
     function requireInitialized() {
       if (!initialized) throw new McpError(ErrorCode.InvalidRequest, 'Initialization incomplete')
     }
-    server.setRequestHandler(ListToolsRequestSchema, () => {
+    server.setRequestHandler(ListToolsRequestSchema, (_, { authInfo }) => {
       requireInitialized()
+      const onCatalog = authInfo?.extra?.onCatalog
+      if (typeof onCatalog === 'function') onCatalog()
       return { tools: catalogs[this.plane] }
     })
     // The SDK signal also fires on transport close. Only a cancellation notification
@@ -141,7 +143,7 @@ export class Sessions {
     return transport
   }
 
-  async handle(request: Request, raw: IncomingMessage, identity: Actor | string) {
+  async handle(request: Request, raw: IncomingMessage, identity: Actor | string, onCatalog?: () => void) {
     const frame = await readFrame(raw)
     if (frame instanceof Response) return frame
     const id = request.headers.get('mcp-session-id')
@@ -158,7 +160,7 @@ export class Sessions {
     if ('touched' in session) session.touched = Date.now()
     const { transport } = session
     const authInfo = typeof identity === 'string'
-      ? { clientId: 'executor', token: identity, scopes: [] }
+      ? { clientId: 'executor', token: identity, scopes: [], extra: { onCatalog } }
       : { clientId: identity.agent, token: '', scopes: [], extra: { actor: identity } }
     try {
       return await transport.handleRequest(request, { ...frame, authInfo })

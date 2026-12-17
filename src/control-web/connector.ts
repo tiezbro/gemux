@@ -47,6 +47,11 @@ export function localConnector(manager: ConfigManager, write: ClipboardWriter = 
   }
   return {
     revision,
+    link(expectedOrigin: string) {
+      const origin = connectorOrigin(manager.current)
+      if (!origin || expectedOrigin !== origin || !revision() || manager.pendingRestart) return
+      return origin + '/mcp/' + manager.current.server.mcp_secret
+    },
     async copy(expected: string) {
       if (expected !== revision()) return
       const cfg = manager.current

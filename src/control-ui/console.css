@@ -597,10 +597,10 @@ progress::-moz-progress-bar { border-radius:6px; background:currentColor }
 .path-icon.ok::after { background:#20ab77 }
 .path-label { display:grid; min-width:0; line-height:1.55 }
 .path-label b { overflow-wrap:anywhere }
-.path-wire { flex:1; margin-top:-68px; position:relative; border-top:2px dashed #6fa9f9; color:var(--blue) }
+.path-wire { flex:1; margin-top:-45px; position:relative; border-top:2px dashed #6fa9f9; color:var(--blue) }
 .path-wire svg { position:absolute; top:-8px; right:-4px }
 .path-return { display:flex; justify-content:center; height:15px; border:1px solid #977ce698;
-  border-top:none; margin:0 10% 12px; border-radius:0 0 16px 16px }
+  border-top:none; margin:6px 10% 12px; border-radius:0 0 16px 16px }
 .path-return span { display:flex; align-items:center; gap:6px; background:var(--violetBg); color:var(--violet);
   border-radius:18px; padding:4px 12px; font-size:12px; align-self:end; transform:translateY(50%) }
 .issue-note { margin:0 0 16px; padding-block:14px }
@@ -637,9 +637,10 @@ progress::-moz-progress-bar { border-radius:6px; background:currentColor }
   .topology { padding:12px 16px 20px }
   .path-track { display:grid }
   .path-node { flex-direction:row; justify-content:flex-start; text-align:left; gap:13px; padding-left:15px }
-  .path-label { grid-template-columns:auto 1fr; align-items:baseline; gap:0 10px }
-  .path-label b { grid-column:1; grid-row:1 }
-  .path-label .sub:last-child { grid-column:1/-1 }
+  .path-label { display:flex; flex-direction:column }
+  .path-label b { font-size:13px }
+  .path-icon { flex-shrink:0 }
+  .connection-title>.sub { display:none }
   .path-wire { height:10px; border-top:none; width:0; border-left:2px dashed #6fa9f9; margin-left:38px; margin-top:0 }
   .path-wire svg { display:none }
   .path-return { border:0; margin-bottom:6px }
@@ -676,13 +677,40 @@ progress::-moz-progress-bar { border-radius:6px; background:currentColor }
   .agent-mode>.segment { grid-column:1/-1 }
 }
 
-.setup-indicators { display:flex; flex-wrap:wrap; align-items:center; padding:15px 22px; gap:12px; margin-bottom:16px }
-.setup-node { display:flex; align-items:center; gap:7px; font-size:13px; font-weight:550; background:none }
-.setup-node:not(:last-child) { flex:1 }
-.setup-node:not(:last-child)::after { content:""; flex:1; border-top:1px dashed var(--line); margin-left:5px }
-@media(max-width:780px) {
-  .setup-indicators { display:grid; grid-template-columns:repeat(2,1fr); padding-inline:16px }
-  .setup-node:not(:last-child)::after { display:none }
+/* Four device checks and the independent verification loop. */
+.path-icon.off::after,.inspection-dot.off { background:#99a4b5 }
+.path-node:hover .path-icon { box-shadow:0 0 0 3px var(--blueBg) }
+.path-return .loop { overflow:visible; padding:0 }
+.loop:hover span { box-shadow:0 0 0 2px #987ce650 }
+.loop span { white-space:nowrap }
+.inspection-dot { display:inline-block; border-radius:50%; width:8px; height:8px; flex-shrink:0 }
+.inspection-dot.blocked { background:#de8a25 }
+.inspection-dot.ok { background:#20ab77 }
+.agentLinks { flex-wrap:wrap; gap:6px }
+.agentLinks .btn { padding-inline:10px }
+.inspectGroup+.inspectGroup { margin-top:20px }
+.inspectGroup h3 { font-size:13px; letter-spacing:.02em; color:var(--blue); font-weight:600; margin:0 0 5px }
+.inspectGroup .note { font-size:13px; margin:7px 0 }
+.inspectGroup .info { border:0; padding-bottom:2px }
+.serviceRow { display:flex; align-items:center; gap:18px; padding:11px 4px 11px 0; border-bottom:1px solid var(--line) }
+.serviceRow:last-child { border-bottom:0 }
+.serviceRow strong { font-size:15px; font-weight:600 }
+.serviceRow .hint { margin-top:2px }
+.serviceRow .warn { color:var(--orange) }
+.serviceRow .inspection-dot { width:10px; height:10px; box-shadow:0 0 0 4px var(--tone) }
+.serviceRow .blocked { box-shadow:0 0 0 4px var(--orangeBg) }
+.serviceRow .ok { box-shadow:0 0 0 4px var(--greenBg) }
+.numbers { display:grid; grid-template-columns:repeat(3,1fr); border-radius:15px; padding:13px 0; background:var(--inset); margin:10px 0 }
+.numbers>div { text-align:center; display:grid; gap:3px; align-content:space-between; padding:0 4px }
+.numbers>div+div { border-left:1px solid var(--line) }
+.numbers b { font-size:20px }
+.modal-body .check-row { gap:10px }
+.modal-body .check-row input { width:18px; height:18px }
+@media(max-width:550px) {
+  .numbers .sub { font-size:11px }
+  .inspectGroup .hint { font-size:12px }
+  .agentLinks { justify-content:flex-end }
+  .agentLinks .btn { padding-inline:6px }
 }
 
 .mcp-step { display:flex; flex-direction:column; gap:10px; align-items:flex-start }
