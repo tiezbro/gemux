@@ -3,6 +3,7 @@ import { request, type IncomingMessage } from 'node:http'
 import { resolve } from 'node:path'
 import type { Config } from '../config/schema.js'
 import { matches } from '../mcp/auth.js'
+import { probeTimeoutMs } from '../control/tunnel-health.js'
 import { version } from '../version.js'
 
 const path = '/console-api/report'
@@ -41,7 +42,7 @@ export function deploymentReport(config: Config, stateDir: string, port: number 
   return new Promise<object>(finish => {
     const failed = () => finish(fallback)
     const req = request({
-      hostname:'127.0.0.1', port, method:'GET', path, agent:false, signal:AbortSignal.timeout(6000),
+      hostname:'127.0.0.1', port, method:'GET', path, agent:false, signal:AbortSignal.timeout(probeTimeoutMs + 6_000),
       headers:{'x-gemux-report':challenge + '.' + proof(config, stateDir, challenge)},
     }, res => {
       const tags = res.headersDistinct['x-gemux-response']

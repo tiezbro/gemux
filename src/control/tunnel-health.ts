@@ -6,6 +6,9 @@ import { privateOrigin, type Config } from '../config/schema.js'
 import { connectorOrigin } from '../control-web/connector.js'
 import { tailscaleStatus } from '../hosts/tailscale.js'
 
+export type TunnelStatus = 'unconfigured' | 'unknown' | 'checking' | 'timeout' | 'online' | 'failed'
+export const probeTimeoutMs = 6_000
+
 type Probe = (url: URL, signal: AbortSignal) => Promise<boolean>
 type Target = Pick<Config, 'bridge' | 'tunnel'> & Partial<Pick<Config, 'server'>>
 
@@ -49,7 +52,7 @@ function publicLookup(funnelPort: number | undefined, signal: AbortSignal): Look
 
 // Node's HTTPS client does not follow redirects. Do not inherit cookies,
 // credentials, application headers, an agent or an existing connection.
-const probe = (url: URL, signal: AbortSignal, funnelPort?: number) => new Promise<boolean>(resolve => {
+const probe = (url: URL, signal: AbortSignal, funnelPort?: number) => new Promise<boolean>((resolve, reject) => {
   const req = https.get(url, {
     agent: false, signal, lookup: publicLookup(funnelPort, signal), rejectUnauthorized: true,
     headers: { 'Cache-Control': 'no-store' },
@@ -61,7 +64,7 @@ const probe = (url: URL, signal: AbortSignal, funnelPort?: number) => new Promis
     response.once('error', () => resolve(false))
     response.once('data', () => { resolve(false); response.destroy() })
   })
-  req.once('error', () => resolve(false))
+  req.once('error', reject)
 })
 
 export class TunnelHealth {
@@ -69,7 +72,7 @@ export class TunnelHealth {
   readonly #abort = new AbortController()
   #pending?: { path: string, observed: boolean }
   #request?: Promise<void>
-  #passed = false
+  #result: TunnelStatus = 'unknown'
   #checkedAt = -Infinity
 
   readonly #send: Probe
@@ -87,9 +90,15 @@ export class TunnelHealth {
     this.#site = site
   }
 
-  get online() {
-    return this.#passed && !this.#abort.signal.aborted && performance.now() - this.#checkedAt < 60_000
+  get status(): TunnelStatus {
+    if (!this.#site || this.#abort.signal.aborted) return 'failed'
+    if (this.#request) return 'checking'
+    return performance.now() - this.#checkedAt < this.#ttl ? this.#result : 'unknown'
   }
+
+  get #ttl() { return this.#result === 'online' ? 60_000 : 30_000 }
+
+  get online() { return this.status === 'online' }
 
   // Called only on the raw rejection path. An ordinary public 404 does not
   // establish that the request reached this instance, even on the right domain.
@@ -100,13 +109,17 @@ export class TunnelHealth {
   async check(manual = false) {
     if (!this.#site || this.#abort.signal.aborted) return
     if (this.#request) return this.#request
-    if (!manual && performance.now() - this.#checkedAt < 30_000) return
+    if (!manual && performance.now() - this.#checkedAt < this.#ttl) return
     const path = '/mcp/' + randomBytes(32).toString('hex')
     const attempt = this.#pending = { path, observed: false }
-    const signal = AbortSignal.any([this.#abort.signal, AbortSignal.timeout(6_000)])
+    const signal = AbortSignal.any([this.#abort.signal, AbortSignal.timeout(probeTimeoutMs)])
     this.#request = this.#send(new URL(path, this.#site), signal)
-      .catch(() => false)
-      .then(ok => { this.#passed = ok && attempt.observed && !signal.aborted })
+      .then(ok => {
+        this.#result = signal.aborted ? 'timeout' : ok && attempt.observed ? 'online' : 'failed'
+      }, error => {
+        this.#result = signal.aborted || error?.code === 'ETIMEDOUT' ? 'timeout' :
+          ['ECONNRESET', 'EAI_AGAIN'].includes(error?.code) ? 'unknown' : 'failed'
+      })
       .finally(() => {
         this.#checkedAt = performance.now()
         this.#pending = undefined

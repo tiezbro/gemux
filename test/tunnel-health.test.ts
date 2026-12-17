@@ -10,6 +10,7 @@ import { expect, it, vi, type TestContext } from 'vitest'
 import { ConfigManager } from '../src/config/manager.js'
 import { Engine, type JobData, type TurnData } from '../src/core/engine.js'
 import { startConsole } from '../src/control-web/index.js'
+import { deploymentReport } from '../src/hosts/report.js'
 import { TunnelHealth } from '../src/control/tunnel-health.js'
 import { listenMcp } from '../src/mcp/server.js'
 import { Store } from '../src/store/repositories.js'
@@ -65,8 +66,52 @@ async function setup(t: TestContext, send?: (url: URL, signal: AbortSignal) => P
   const cookie = login.headers.get('set-cookie')!.split(';')[0]
   const read = async (endpoint: string) => (await fetch(api + endpoint, { headers: { cookie } })).json()
   const check = async () => (await read('diagnostics')).checks.find((row: { id: string }) => row.id === 'tunnel')
-  return { api, check, overview: () => read('overview'), south: new URL(bound.southUrl).origin, tunnel }
+  return { api, check, read,
+    report: () => deploymentReport(config.current, stateDir, Number(new URL(origin).port)),
+    overview: () => read('overview'), south: new URL(bound.southUrl).origin, tunnel }
 }
+
+it('refreshes a cold or expired report without an open dashboard, sharing the same probe across callers', async t => {
+  vi.useFakeTimers({ toFake: ['performance'] })
+  t.onTestFinished(() => { vi.useRealTimers() })
+  const send = vi.fn(async (url: URL) => {
+    const response = await fetch(f.south + url.pathname)
+    return response.status === 404
+  })
+  const f = await setup(t, send)
+  expect(await f.overview()).toMatchObject({ tunnelStatus: 'unknown' })
+  expect(send).not.toHaveBeenCalled()
+  const online = { tunnel: true, tunnelStatus: 'online' }
+  expect(await f.report()).toMatchObject({ ...online, daemon: 'online' })
+  vi.advanceTimersByTime(59_999)
+  expect(await f.read('deployment')).toMatchObject(online)
+  expect(send).toHaveBeenCalledTimes(1)
+  vi.advanceTimersByTime(1)
+  expect(await f.overview()).toMatchObject({ tunnelStatus: 'unknown' })
+  const [web, cli] = await Promise.all([f.read('deployment'), f.report()])
+  expect(web).toMatchObject(online)
+  expect(cli).toMatchObject(online)
+  expect(send).toHaveBeenCalledTimes(2)
+})
+
+it('keeps the signed report online when the HTTPS deadline expires and recovers on manual check', async t => {
+  const timeout = AbortSignal.timeout.bind(AbortSignal)
+  const timer = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => timeout(ms === 6000 ? 60 : ms))
+  t.onTestFinished(() => { timer.mockRestore() })
+  let slow = true
+  const f = await setup(t, async (url, signal) => {
+    f.tunnel.observe(url.pathname)
+    if (slow) await once(signal, 'abort')
+    return true
+  })
+  const result = await f.report()
+  expect(result).toMatchObject({ daemon: 'online', tunnel: false, tunnelStatus: 'timeout' })
+  expect(result).toHaveProperty('next', expect.not.arrayContaining(['check_https']))
+  expect(result).toHaveProperty('topology.gemini', expect.arrayContaining([expect.objectContaining({id:'https',status:'off'})]))
+  slow = false
+  expect(await f.check()).toMatchObject({status:'ok'})
+  expect(await f.report()).toMatchObject({tunnel:true, tunnelStatus:'online'})
+})
 
 it('verifies the configured external HTTPS route all the way back to this process without sending credentials', async t => {
   let sent: URL | undefined
@@ -166,6 +211,7 @@ it('distinguishes the right process from an edge 404, an old path or a different
     return status.status === 404
   })
   expect(await f.check()).toMatchObject({ status: 'blocked' })
+  expect(await f.report()).toMatchObject({tunnelStatus:'failed', tunnel:false, next:expect.arrayContaining(['check_https'])})
   expect((await fetch(f.south + sent)).status).toBe(404)
   expect(await f.overview()).toMatchObject({ tunnel: false })
   expect(await other.check()).toMatchObject({ status: 'blocked' })
@@ -183,8 +229,8 @@ it('deduplicates checks, keeps the UI responsive, expires old positives and igno
     const res = await fetch(f.south + paths[0])
     return res.status === 404
   })
-  expect(await f.overview()).toMatchObject({ tunnel: false })
-  expect(await f.overview()).toMatchObject({ tunnel: false })
+  await f.read('hosts')
+  expect(await f.overview()).toMatchObject({ tunnel: false, tunnelStatus: 'checking' })
   unlock()
   expect(await Promise.all([f.check(), f.check()])).toMatchObject([{ status: 'ok' }, { status: 'ok' }])
   expect(paths).toHaveLength(1)
@@ -202,6 +248,7 @@ it('aborts pending checks on shutdown without turning a late callback into a suc
     return true
   })
   expect(await f.overview()).toMatchObject({ tunnel: false })
+  await f.read('hosts')
   f.tunnel.close()
   expect(await f.check()).toMatchObject({ status: 'blocked' })
   expect(f.tunnel.online).toBe(false)
@@ -245,7 +292,7 @@ it('filters non-public DNS answers at connection time and does not reuse pooled 
   expect(await permitted('2606:4700:4700::1111')).toBe(true)
 })
 
-it('gives a slow transport a deadline and reports a failed check without blocking the overview', async t => {
+it('bounds a slow connection check without classifying timeout as a broken route', async t => {
   const timeout = AbortSignal.timeout.bind(AbortSignal)
   const timer = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => timeout(ms === 6000 ? 50 : ms))
   t.onTestFinished(() => { timer.mockRestore() })
@@ -255,6 +302,6 @@ it('gives a slow transport a deadline and reports a failed check without blockin
     return true
   })
   expect(await f.overview()).toMatchObject({ tunnel: false })
-  expect(await f.check()).toMatchObject({ status: 'blocked' })
+  expect(await f.check()).toMatchObject({ status: 'off', detail: expect.stringContaining('超时') })
   expect(timer).toHaveBeenCalledWith(6000)
 })

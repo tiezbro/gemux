@@ -590,6 +590,10 @@ async function load(force = false) {
         const result = await readClients(u).catch(() => null)
         if (result?.connections) data.connections = result.connections
         if (result?.topology) data.topology = result.topology
+        if (result?.tunnelStatus) {
+          data.tunnel = result.tunnel
+          data.tunnelStatus = result.tunnelStatus
+        }
         if (key !== epoch) return
       }
       u.data = data

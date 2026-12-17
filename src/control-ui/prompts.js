@@ -1,3 +1,4 @@
+import { pendingHttps, needsAttention } from './status.js'
 import { t } from './i18n.js'
 import { button, el, field, note, select, unit } from './ui.js'
 
@@ -54,12 +55,12 @@ const networkSteps = {
 
 function repairKey(facts) {
   const state = facts.network?.state
-  const needsNetwork = facts.mode === 'remote' || facts.tunnel !== true
+  const needsNetwork = facts.mode === 'remote' || (!pendingHttps(facts) && facts.tunnel !== true)
   if (needsNetwork && (state === 'login' || state === 'stopped' || (state === 'absent' && facts.mode === 'remote'))) return 'network'
   if (needsNetwork && facts.topology?.network?.some(row => row.id !== 'local' && row.status !== 'ok')) return 'network'
   if (facts.host?.online === false) return 'host'
   if (facts.web === false) return 'browser'
-  if (facts.tunnel === false || facts.primaryLinked === false) return 'gemini'
+  if ((!pendingHttps(facts) && facts.tunnel === false) || facts.primaryLinked === false) return 'gemini'
   return 'repair'
 }
 
@@ -121,7 +122,7 @@ export function buildPrompt(key, facts = {}) {
       tools:t('MCP 服务', 'MCP service'), url:t('公开域名', 'Public domain'), https:t('HTTPS 连通性', 'HTTPS access'), link:t('应用关联', 'App link'), claim:t('原生领取', 'Native claim'),
     }))
     const checks = section ? facts.topology?.[section] ?? [] : Object.values(facts.topology ?? {}).flat()
-    const failed = checks.filter(row => row.status !== 'ok').map(row => names.get(row.id)).filter(Boolean)
+    const failed = checks.filter(row => needsAttention(row, facts)).map(row => names.get(row.id)).filter(Boolean)
     if (failed.length) planSteps.unshift(t('上次检测中待核实的项目有', 'Previous checks to review: ') + failed.join(t('、', ', ')) + t('。先复查当前状态，勿据此直接更改配置。', '. Recheck current state before changing anything.'))
     if (facts.host?.waitingForHandback) planSteps.unshift(t('用户正在控制专用空间，勿操作其页面或催促提前交还。', 'The user controls the dedicated space. Do not operate their pages or rush handback.'))
   }
@@ -136,7 +137,7 @@ export function buildPrompt(key, facts = {}) {
 export function promptGuide(u, key = 'auto') {
   const data = u.data || {}
   const facts = {
-    ...data.connections, topology:data.topology, primaryLinked: data.primaryLinked, tunnel: data.tunnel, web: data.web,
+    ...data.connections, topology:data.topology, primaryLinked: data.primaryLinked, tunnel: data.tunnel, tunnelStatus:data.tunnelStatus, web: data.web,
     managed: u.hostSnapshot?.hosts?.some(item => item.status === 'managed'),
   }
   const setup = Object.hasOwn(install, key)

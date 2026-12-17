@@ -1,6 +1,10 @@
 import { locale } from './i18n.js'
 import { executorNotice } from './ui.js'
 
+export const pendingHttps = data => ['unknown', 'checking', 'timeout'].includes(data.tunnelStatus)
+export const needsAttention = (row, data) => row.status !== 'ok' &&
+  !(['https', 'tunnel'].includes(row.id) && pendingHttps(data))
+
 // Known server-generated labels and details only. Preserve unknown messages.
 const messages = new Map([
   ['gemux 服务', 'gemux service'],
@@ -51,6 +55,10 @@ const messages = new Map([
   ['Gemini MCP 尚未核实', 'Gemini MCP unverified'],
   ['HTTPS 入口', 'HTTPS endpoint'],
   ['未配置 HTTPS 入口', 'HTTPS endpoint not configured'],
+  ['HTTPS 探测超时，暂未确认连通性', 'HTTPS check timed out. Connectivity is unconfirmed.'],
+  ['正在检查 HTTPS 入口', 'Checking HTTPS endpoint'],
+  ['HTTPS 连通性待核实', 'HTTPS connectivity unconfirmed'],
+  ['HTTPS 入口验证失败', 'HTTPS endpoint verification failed'],
   ['HTTPS 连通性', 'HTTPS connectivity'],
   ['已确认请求回到本机服务', 'Request reached the local service'],
   ['入口尚未通过验证', 'Endpoint unverified'],
