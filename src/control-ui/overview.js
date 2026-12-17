@@ -1,7 +1,7 @@
 import { t, locale } from './i18n.js'
 import { el, div, span, button, round, note, pill, info, titleBar, icon,
   symbol, stat, star, segment, svg, drill, executorNotice } from './ui.js'
-import { webOptions, modelLabel, getValue } from './settings.js'
+import { webOptions, modelLabel } from './settings.js'
 import { setup, diagnose } from './connections.js'
 
 export function taskStatus(task) {
@@ -48,7 +48,7 @@ export function overview(u) {
   if (!u.cfg || !u.data) return [
     titleBar(t('概览', 'Overview'), button(t('刷新状态', 'Refresh status'), () => u.load(true), 'refresh')), summary(u),
     div('card access-note', symbol('lock'), div('grow', el('h3', {}, t('管理控制台', 'Admin console')),
-      note(t('登录后查看委派进度、接入状态和六组设置。', 'Sign in to see task progress, connections and settings.'))),
+      note(t('登录后查看委派进度、接入状态和四组设置。', 'Sign in to see task progress, connections and settings.'))),
       button(u.session.canLogin ? t('登录控制台', 'Sign in') : t('打开安全管理入口', 'Open secure console'), u.login, 'right', 'btn main')),
   ]
   return dashboard(u)
@@ -313,16 +313,6 @@ function controls(u, rows) {
         round(t('搜索任务', 'Search tasks'), open, 'search', { id: 'search-open' })))
 }
 
-function pauseButton(u) {
-  const path = ['server', 'pause_new']
-  const paused = u.cfg.config.server.pause_new
-  const pause = () => {
-    if (!paused && !u.cfg.config.server.enabled) return u.notify(t('服务已停用，请先在高级设置中启用。', 'Service disabled. Enable it in Advanced settings first.'))
-    if (paused === getValue(u, path)) u.edit([[path, !paused]])
-    u.preview()
-  }
-  return button(paused ? t('恢复委派', 'Resume delegations') : t('暂停新委派', 'Pause new tasks'), pause, paused ? 'play' : 'pause')
-}
 function dashboard(u) {
   const tasks = matchingTasks(u)
   const split = !!u.selected && !u.narrow
@@ -336,7 +326,7 @@ function dashboard(u) {
     el('h1', { tabindex: '-1' }, t('概览', 'Overview')), pill(u.data.active + t(' 项执行中', ' running'), 'blue')) : el('h1', { tabindex: '-1' }, t('概览', 'Overview'))
   const clear = () => { u.query = ''; u.filter = 'all'; u.search = false; u.render() }
   return [
-    div('titlebar', title, div('row actions', pauseButton(u), round(t('更多操作', 'More actions'), more, 'more'))),
+    div('titlebar', title, div('row actions', round(t('更多操作', 'More actions'), more, 'more'))),
     u.cfg.config.server.pause_new && div('notice orange', t('已暂停新委派。正在执行的任务不会因此中止。', 'New delegations paused. Running tasks will continue.')),
     u.data.executorIssue && div('notice orange', executorNotice(u.data.executorIssue)),
     !split && div('hero-row' + (attention.length ? ' with-attention' : ''), summary(u),

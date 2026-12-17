@@ -874,8 +874,8 @@ function associate(u, agent, index, parent) {
         if (event.target.checked) selected.add(id)
         else selected.delete(id)
       } }), div('grow', el('strong', {}, id), span('hint', u.cfg.config.workspaces[id].root))))
-      : note(t('请先在项目范围中登记项目。', 'Register a project in Project scope first.')),
-  ], [button(t('项目范围', 'Project scope'), () => u.navigate('settings', 'projects'), 'folder', 'link'), button(t('取消', 'Cancel'), parent),
+      : note(t('请先在服务主机的 gemux.yaml 中登记项目。', 'First register a project in gemux.yaml on the service host.')),
+  ], [button(t('取消', 'Cancel'), parent),
     choices.length > 0 && button(t('加入草稿', 'Add to draft'), () => { u.edit([[path, [...selected]]]); parent() }, null, 'btn main')], { parent })
 }
 function manage(u, row) {
@@ -954,7 +954,7 @@ function agents(u) {
     button(t('本机通信', 'Local communication'), () => northInfo(u),'plug','btn small tint'),
     button(t('原会话收件', 'Original session receipt'), () => receipts(u),'verified','btn small tint'), button(t('嗅探', 'Detect'), sniff, 'search', 'link'))), '',
     div('between agent-default', span('sub', t('新接入默认 · ', 'New clients · '), el('b', {}, delegation.find(([key]) => key === defaults)?.[1])),
-      button(t('去设置', 'Settings'), () => { u.scope = ''; u.navigate('settings', 'general') }, 'right', 'link')),
+      button(t('去设置', 'Settings'), () => u.navigate('settings', 'general'), 'right', 'link')),
     div('agent-list', listing.map(present)),
     div('between connection-foot', span('sub', configured.length + t(' 个登记', ' registered') + checked),
       button(t('批量接入', 'Batch setup'), () => batchHosts(u), 'plus', 'link'),
@@ -971,7 +971,7 @@ export function setup(u, start = 0) {
   const { server, bridge, tunnel, egolite } = u.cfg.running
   const pending = u.setup?.revision === u.cfg.revision && u.setup.start === start ? u.setup : null
   const chosen = pending?.chosen || new Set(agents.flatMap((a, i) => getValue(u, ['upstream_agents', i, 'enabled']) ? [i] : []))
-  const labels = [t('主机状态', 'Host status'), t('Gemini 网页版', 'Gemini Web'), t('上游 Agent', 'Upstream agent'), t('项目范围', 'Project scope')]
+  const labels = [t('主机状态', 'Host status'), t('Gemini 网页版', 'Gemini Web'), t('上游 Agent', 'Upstream agent'), t('工作树权限', 'Worktree permissions')]
   const roots = ['discovery', 'trusted_roots']
   const draft = u.setup = { chosen, revision: u.cfg.revision, start,
     roots: pending?.roots ?? getValue(u, roots).join('\n') }
@@ -984,7 +984,7 @@ export function setup(u, start = 0) {
       if (!values.length && getValue(u, roots).length) {
         const line = document.querySelector('#dialog-error')
         line.hidden = false
-        line.textContent = t('请保留有效父目录。如需清空，请在项目范围单独预览变更。', 'Keep a valid parent directory. To clear it, preview changes separately under Project scope.')
+        line.textContent = t('请保留有效父目录。如需清空，请在服务主机上修改 gemux.yaml。', 'Keep a valid parent directory. To clear it, edit gemux.yaml on the service host.')
         return
       }
       changes.push([roots, values])
@@ -1003,7 +1003,7 @@ export function setup(u, start = 0) {
     const content = [
       () => [div('welcome', el('img', { src: '/gemux.png', alt: '', width: 62, height: 62 })),
         el('h3', {}, t('欢迎使用 gemux', 'Welcome to gemux')), info(t('服务版本', 'Service version'), u.data.version),
-        info(t('委派开关', 'Delegation'), server.enabled ? t('已启用', 'Enabled') : t('已关闭', 'Disabled')),
+        info(t('委派开关', 'Delegation'), server.enabled && !server.pause_new && server.delegation !== 'off' ? t('已启用', 'Enabled') : t('已关闭', 'Disabled')),
         info(t('Git 与实际工作树', 'Git and worktree'), t('派单时核实', 'Checked on dispatch')),
         info('Ego Lite', facts(u).handback ? handbackLabel : u.data.web ? t('通道已连接', 'Channel connected') : egolite.launch === 'start' || bridge ? t('已配置，待核实', 'Configured · Unverified') : t('未核实', 'Unverified')),
         note(t('服务主机管理各宿主独立凭据。客户端安装与服务端设置分别预览和确认。', 'The service host manages credentials separately for each host. Preview and confirm client installation and server settings separately.'))],
@@ -1030,8 +1030,7 @@ export function setup(u, start = 0) {
         info(t('已登记项目', 'Registered projects'), Object.keys(workspaces).length + t(' 个', '')),
         needsProjects() && field(t('项目父目录', 'Project parent directories'), el('textarea', { rows: 3, spellcheck: 'false',
           oninput: event => { draft.roots = event.target.value } }, draft.roots),
-        t('每行一个已获准的绝对路径。仅使用显式登记项目时可以留空。', 'One authorized absolute path per line. Leave empty to use only explicitly registered projects.')),
-        button(t('管理项目范围', 'Manage project scope'), () => u.navigate('settings', 'projects'), 'folder', 'link')],
+        t('每行一个已获准的绝对路径。仅使用显式登记项目时可以留空。', 'One authorized absolute path per line. Leave empty to use only explicitly registered projects.'))],
     ][index]()
     u.dialog(t('手动配置 · ', 'Manual setup · ') + labels[index], [
       div('wizard-progress', labels.map((_, i) => span(i <= index ? 'filled' : ''))),

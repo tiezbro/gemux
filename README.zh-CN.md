@@ -7,10 +7,10 @@
 <p align="center"><strong>Gemini Multiplexer</strong></p>
 
 <p align="center">
-  <a href="https://github.com/tiezbro/gemux/releases/tag/v0.3.3"><img alt="gemux v0.3.3" src="https://img.shields.io/badge/gemux-v0.3.3-0969da?style=flat-square"></a>
+  <a href="https://github.com/tiezbro/gemux/releases/tag/v0.3.4"><img alt="gemux v0.3.4" src="https://img.shields.io/badge/gemux-v0.3.4-0969da?style=flat-square"></a>
   <a href="./LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-blue?style=flat-square"></a>
   <a href="./package.json"><img alt="Node.js 22.5.0 或更高" src="https://img.shields.io/badge/Node.js-%3E%3D22.5.0-339933?style=flat-square"></a>
-  <a href="https://github.com/tiezbro/gemux/blob/v0.3.3/src/mcp/contracts.ts"><img alt="MCP 2025-11-25" src="https://img.shields.io/badge/MCP-2025--11--25-6754bf?style=flat-square"></a>
+  <a href="https://github.com/tiezbro/gemux/blob/v0.3.4/src/mcp/contracts.ts"><img alt="MCP 2025-11-25" src="https://img.shields.io/badge/MCP-2025--11--25-6754bf?style=flat-square"></a>
   <a href="https://github.com/tiezbro/gemux/actions/workflows/ci.yml"><img alt="持续集成" src="https://github.com/tiezbro/gemux/actions/workflows/ci.yml/badge.svg?branch=main"></a>
 </p>
 
@@ -24,17 +24,17 @@
 
 <sub>感谢 <a href="https://github.com/DicSeek/gemlatch">GemLatch</a> 团队。使用这个项目的经历给了我们最初的灵感。</sub>
 
-**v0.3.3 · 把[安装 Prompt](#install-prompt) 交给 Agent，自动配置开发机与浏览器电脑。** Agent 检查环境、复用已有设置、配置适配器和获准的网络入口，最后交付后台链接与验证结果。首次远程安装先配对。需要登录时，你可以一次接管 Ego Lite，完成 Google 登录、应用关联和权限核对，交还后 Host 自动绑定并恢复。
+**v0.3.4 · 把[安装 Prompt](#install-prompt) 交给 Agent，自动配置开发机与浏览器电脑。** Agent 检查环境、复用已有设置、配置适配器和获准的网络入口，最后交付后台链接与验证结果。首次远程安装先配对。需要登录时，你可以一次接管 Ego Lite，完成 Google 登录、应用关联和权限核对，交还后 Host 自动绑定并恢复。
 
 新安装默认使用自动委派。支持的 Agent 会把普通新文本和授权范围内的任务内容交给 Gemini Web。升级保留已有委派行为。
 
 例如，你在笔记本上远程使用 Linux 主机里的 OMP。把 gemux 装在 Linux 主机，把 gemux Host 装在笔记本，Gemini 就能继续用笔记本上的登录状态。代码、工具执行和原会话都留在开发机。
 
-[**复制安装 Prompt 给 Agent**](#install-prompt)　·　[选择本机或远程配置](#setup)　·　[v0.3.3 发行包](https://github.com/tiezbro/gemux/releases/tag/v0.3.3)
+[**复制安装 Prompt 给 Agent**](#install-prompt)　·　[选择本机或远程配置](#setup)　·　[v0.3.4 发行包](https://github.com/tiezbro/gemux/releases/tag/v0.3.4)
 
 [![连接页展示开发机、Tailscale 私网、浏览器设备、Gemini Web 和四张配置卡片](./assets/readme/connections.png)](./assets/readme/connections.png)
 
-*远程配置示例。本文截图来自 v0.3.3 后台，使用隔离的演示数据，不能作为生产环境的验收记录。点击图片查看原图。*
+*远程配置示例。本文截图来自 v0.3.4 后台，使用隔离的演示数据，不能作为生产环境的验收记录。点击图片查看原图。*
 
 <a name="how"></a>
 
@@ -194,7 +194,7 @@ Gemini 领取任务时能看到本轮实际可用的能力。你只授权阅读�
 | 后台浏览器 | 专属配置档保留登录。分别设置业务标签和并发上限，保护正在运行、等待确认或带草稿的页面。 |
 | 配置与记录 | 静态参数只写入 `gemux.yaml`。SQLite 保存会话绑定、任务、快照和操作记录。配置变更可预览、备份和回退。 |
 
-[工具参数定义](https://github.com/tiezbro/gemux/blob/v0.3.3/src/mcp/contracts.ts) · [配置示例](./gemux.example.yaml) · [安全边界](./SECURITY.md)
+[工具参数定义](https://github.com/tiezbro/gemux/blob/v0.3.4/src/mcp/contracts.ts) · [配置示例](./gemux.example.yaml) · [安全边界](./SECURITY.md)
 
 <a name="console"></a>
 
@@ -208,7 +208,13 @@ Gemini 领取任务时能看到本轮实际可用的能力。你只授权阅读�
 
 [![概览中的并发任务、工作树分支及原会话交付状态](./assets/readme/overview.png)](./assets/readme/overview.png)
 
-在「设置」中调整偏好、项目范围、模型、审计和资源。应用前可以查看差异、备份和重启提示。外置 Host 最多提供 7 个业务标签，默认并发上限为 6。标签与并发上限在重启 gemux 后生效。浏览器驻留和后台运行开关仅控制内置驱动。
+顶部「委派」开关即时控制是否接收新委派。暂停后，在途任务继续执行，各 Agent 保留原有委派方式。标志旁单独显示服务运行状态。
+
+在「设置 → 常用设置」直接选择 **Neon、Auto、Carbon 或 Hydrogen**，新发起且继承全局偏好的任务立即使用所选模型。任务、会话、Agent 或项目中明确指定的模型仍然优先。独立审计在「验收与审计」中设置，修改密码在「高级设置」中。
+
+只有存在待应用的修改时，主导航下方才会显示「应用配置」。点击后先核对差异，再应用或放弃修改。切换委派开关和开发模型不会顺带应用其他修改。
+
+外置 Host 最多提供 7 个业务标签，默认并发上限为 6。标签与并发上限在重启 gemux 后生效。浏览器驻留和后台运行开关仅控制内置驱动。
 
 | 时间轴 · 并行任务与等待时间 | 浏览器与资源 · 标签与并发上限 |
 | :---: | :---: |
@@ -217,9 +223,9 @@ Gemini 领取任务时能看到本轮实际可用的能力。你只授权阅读�
 <details>
 <summary>选择 Task 模型，设置自修次数和独立复核</summary>
 
-| 模型与执行 · Task 模型选择 | 验收与审计 · 自修和独立复核 |
+| 常用设置 · 已选 Hydrogen，暂停新委派 | 验收与审计 · 自修和独立复核 |
 | :---: | :---: |
-| [![模型与执行 · Task 模型选择](./assets/readme/model.png)](./assets/readme/model.png) | [![验收与审计 · 自修和独立复核](./assets/readme/checks.png)](./assets/readme/checks.png) |
+| [![常用设置 · 已选 Hydrogen，暂停新委派](./assets/readme/model.png)](./assets/readme/model.png) | [![验收与审计 · 自修和独立复核](./assets/readme/checks.png)](./assets/readme/checks.png) |
 
 </details>
 
@@ -249,13 +255,13 @@ Gemini 领取任务时能看到本轮实际可用的能力。你只授权阅读�
 准备 Git、Node.js 22.5.0 或更高版本和一个可信的临时 Git 工作树。推荐使用 Node.js 24，尤其是使用 Hermes 或直接运行 Host 源码时。独立 Host 包自带 Node。
 
 ```sh
-npm install --global @tiezbro/gemux@0.3.3
+npm install --global @tiezbro/gemux@0.3.4
 gemux --version
 gemux --self-test
 gemux --network-plan
 ```
 
-本机自检使用模拟执行者。最后一条命令只读取 Tailscale 状态并给出入口建议。也可从 [GitHub Release](https://github.com/tiezbro/gemux/releases/tag/v0.3.3) 下载含运行依赖的便携包，解压前核对 `SHA256SUMS`。已有安装请先备份配置、凭据和状态目录，按[升级指南](./examples/operations.md#user-service)保留密码和配对。
+本机自检使用模拟执行者。最后一条命令只读取 Tailscale 状态并给出入口建议。也可从 [GitHub Release](https://github.com/tiezbro/gemux/releases/tag/v0.3.4) 下载含运行依赖的便携包，解压前核对 `SHA256SUMS`。已有安装请先备份配置、凭据和状态目录，按[升级指南](./examples/operations.md#user-service)保留密码和配对。
 
 ### 2. 规划网络，再启动服务
 
@@ -301,19 +307,19 @@ gemux --config "$GEMUX_HOME/gemux.yaml" --env-file "$GEMUX_HOME/credentials.env"
 
 点击「连接 → Agent → **嗅探**」，只读检查 Codex、Claude Code、Pi、Antigravity、OMP 和 Hermes。程序已发现、服务端已登记、客户端已配置分别核对。预览缺少的配置，应用后重载客户端。使用每行的「关闭 / 手动 / 自动」单独调整该 Agent，点击齿轮管理高级选项。 「本机通信」核对登记和适配器安装，「原会话收件」查看近期交付记录。
 
-「设置 → 常用设置」中的**全局委派方式**默认只影响新接入的 Agent。已有 Agent 即使与旧默认值相同也保持原样。要统一调整，先勾选「应用到全部」，再点选模式（可再次点选当前模式），核对预览后应用。仅勾选不会改变任何配置。要临时停止全部新委派，可使用「暂停所有新委派」。
+「设置 → 常用设置」中的**全局委派方式**默认只影响新接入的 Agent。已有 Agent 即使与旧默认值相同也保持原样。要统一调整，先勾选「应用到全部」，再点选模式（可再次点选当前模式），核对预览后应用。仅勾选不会改变任何配置。临时暂停新委派请用顶部「委派」开关。
 
-[![常用设置 · 全局委派方式右侧的「应用到全部」复选框与各 Agent 的配置值](./assets/readme/delegation-default.png)](./assets/readme/delegation-default.png)
+[![常用设置 · 勾选「应用到全部」并修改模式后，主导航下方显示「应用配置」](./assets/readme/delegation-default.png)](./assets/readme/delegation-default.png)
 
 OMP 和 Hermes 本地交互会话可自动处理普通新文本。命令、补答和接管按原流程处理。其他客户端的自动模式受适配器能力限制。
 
-OMP 和 Hermes 可以设置 `policy_source: host` 继承当前 Git 工作树的权限，省去逐目录登记。已登记项目保留原有策略。未登记工作树的默认检查只验证变更完整性。要运行项目测试，请在主机配置中定义可信的执行预设，再到「验收与审计」选择必跑项。
+OMP 和 Hermes 可以设置 `policy_source: host` 继承当前 Git 工作树的权限，省去逐目录登记。已登记项目保留原有策略。工作树由调用方提供，后台无需另选项目。未登记工作树的默认检查只验证变更完整性。要运行项目测试，请在主机配置中定义可信的执行预设，再到「验收与审计」选择必跑项。
 
 [已有配置如何补登记](./examples/operations.md#register-omp-or-hermes) · [OMP](./examples/omp/README.md) · [Hermes](./examples/hermes/README.md) · [Pi](./examples/pi/README.md) · [stdio](./examples/stdio/README.md)
 
 ### 4. 在浏览器电脑安装 Host
 
-安装 [Ego Lite](https://lite.ego.app/)，完成首次引导并核实 `ego-browser` 可用。从 [v0.3.3 下载页](https://github.com/tiezbro/gemux/releases/tag/v0.3.3) 选择浏览器电脑对应的 `gemux-host-0.3.3-系统-架构.tar.gz`。macOS 选 `darwin`，Linux 选 `linux`，再按处理器选 `arm64` 或 `x64`。核对 `SHA256SUMS`，解压到长期保留的目录，进入该目录。
+安装 [Ego Lite](https://lite.ego.app/)，完成首次引导并核实 `ego-browser` 可用。从 [v0.3.4 下载页](https://github.com/tiezbro/gemux/releases/tag/v0.3.4) 选择浏览器电脑对应的 `gemux-host-0.3.4-系统-架构.tar.gz`。macOS 选 `darwin`，Linux 选 `linux`，再按处理器选 `arm64` 或 `x64`。核对 `SHA256SUMS`，解压到长期保留的目录，进入该目录。
 
 **本机直连**使用开发机已有的本机密钥。
 
@@ -369,6 +375,8 @@ bin/gemux-host --setup --space-name gemux \
 
 「检查连接」检查各段是否就绪。「测试委派」生成一份只读 Prompt，复制给原 Agent 执行。单击按钮不会发起任务。也可以手动验证。
 
+上次 HTTPS 检查结果过期后，生成部署报告时会按需复查。单次超时表示暂时无法确认连通性。先点「检查连接」重新核实，避免误改网络配置。
+
 「云端工具」和 Gemini MCP 卡片共用检查结果。HTTPS 连通后仍需核实原生领取。点击拓扑下方的回路查看最近一次只读网页委派的七项证据。发起、网页接收、原生领取、文件读取、提交、原会话收件和终端展示分别记录。缺少证据的步骤显示「未核实」。原会话确认收件后，终端展示可单独核验。历史记录见「Agent → 原会话收件」。
 
 [![单次只读委派的验证回路。收件已确认，读取和展示仍需单独核实](./assets/readme/verification.png)](./assets/readme/verification.png)
@@ -395,7 +403,7 @@ bin/gemux-host --setup --space-name gemux \
 | 管理页打不开 | 确认服务运行在当前机器，8788 未被其他程序占用。远端机器的回环地址不会指向你的电脑。 |
 | Gemini 无法访问服务器 | 检查公网域名、TLS、隧道和完整路径，确认目标为 8787。路径或密钥不匹配时会返回空白 404。 |
 | Gemini 中找不到 `@gemux` | 核对专属配置档内登录的账号、应用开关和显示名，输入 `@` 后从列表选中应用。 |
-| 上游能看见工具，任务却没开始 | 核对宿主凭据、真实调用目录、项目范围和委派开关。`NOT_CONNECTED` 表示没有执行者。 |
+| 上游能看见工具，任务却没开始 | 核对宿主凭据、真实调用目录、项目权限和委派开关。`NOT_CONNECTED` 表示没有执行者。 |
 | 已经发出任务，没看到结果 | 按原委派号查进度。确认是否已落盘或已交付，避免重复提交。 |
 
 在 Pi 原会话中使用 `/gemux-resume` 取回原单。补答与接手命令的参数请按对应客户端的接入说明填写。
@@ -418,7 +426,7 @@ pnpm build
 pnpm smoke
 ```
 
-[自修测试](https://github.com/tiezbro/gemux/blob/v0.3.3/test/gatekeeper-loop.test.ts)把 `40` 故意改成错误的 `41`。测试报错后，原请求继续等待。拿旧指纹重试会被拒绝。执行者重读文件，修到 `42`，复验通过才交付。一条委派跑完两轮检查。
+[自修测试](https://github.com/tiezbro/gemux/blob/v0.3.4/test/gatekeeper-loop.test.ts)把 `40` 故意改成错误的 `41`。测试报错后，原请求继续等待。拿旧指纹重试会被拒绝。执行者重读文件，修到 `42`，复验通过才交付。一条委派跑完两轮检查。
 
 </details>
 
@@ -431,7 +439,7 @@ pnpm smoke
 把整段复制给能操作开发机的 Agent。请指定获准的客户端和临时测试项目。若已授权宿主权限继承，可对 OMP 或 Hermes 使用自动配置。无需提供任何密钥。
 
 ```text
-请判断我使用本机还是远程 Ego Lite，在开发机安装并配置 gemux v0.3.3，完成第一份只读委派。
+请判断我使用本机还是远程 Ego Lite，在开发机安装并配置 gemux v0.3.4，完成第一份只读委派。
 官方仓库 https://github.com/tiezbro/gemux
 
 先展示并持续更新执行计划，使用原生计划或 Markdown 清单。依次核对环境、安装、网络、
@@ -486,7 +494,8 @@ pnpm smoke
    报告中按本次会话单列我的确认，没有证据填未核实，不能从工具发现或调用成功推断。
    完成后由我在 Ego Lite 中交还一次，核实账号绑定、心跳和网页调度恢复。
 
-6. 核实客户端加载与委派方式。检查账号可用的 Task 模型，遇会员限制时先报告，由我选择可用模型。
+6. 核实客户端加载与委派方式。若顶部「委派」开关已暂停，先征得我的同意再恢复。
+   检查账号可用的 Task 模型，遇会员限制时先报告，由我选择可用模型。
    在隔离工作树生成随机 probe.txt，随后仅授予委派任务只读权限。
    先将后台定位到 /?page=overview&setup=1&focus=task，再在原会话直接输入
    “请仅读取 probe.txt 并逐字返回首行”。自动委派不加命令前缀。不可透露答案或由上游代读。
@@ -494,7 +503,8 @@ pnpm smoke
    若只支持或只获准手动委派，用 /gemux --readonly 测试，标明自动委派未验证。
    只清理本次创建的临时数据。
 
-7. 完成、失败或中断都在原会话主动输出部署报告。能运行时在开发机执行
+7. 完成、失败或中断都在原会话主动输出部署报告。HTTPS 超时标记待核实，
+   不因单次超时修改网络配置。能运行时在开发机执行
    gemux --report --config FILE --env-file FILE --state-dir DIR/state。
    打开 /?page=connect&focus=report，给出可点击的常规后台链接及访问条件。
    远程优先提供开发机 Tailscale 私有 Serve 地址，避免给远程用户本机回环地址。
