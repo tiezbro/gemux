@@ -6,13 +6,13 @@
 
 - 管理后台新增独立登录页。退出登录或登录过期后直接返回登录页。如果还有未应用的修改，退出前会提示确认。
 - 在登录页或「设置 → 常用设置 → 本机偏好 → 界面语言」选择简体中文或 English。浏览器会记住选择，退出后依然有效。切换前请先应用或放弃未保存的修改。
-- 英文指南更新了 16 张英文界面截图，中文指南保留中文截图。任务原文和项目名称保持不变。
+- 中英文指南各更新了 17 张对应语言的界面截图，包括新登录页。任务原文和项目名称保持不变。
 
 ### English
 
 - The console opens on a dedicated sign-in page. Signing out or reaching session expiry takes you back there. If you have pending edits, the console asks before discarding them on sign-out.
 - Choose English or Simplified Chinese at sign-in or under **Settings → General → Local preferences → Language**. This browser remembers your choice after sign-out. Apply or discard pending edits before switching languages.
-- The English guide now includes 16 English console screenshots. The Chinese guide keeps its Chinese screenshots. Task text and project names stay in their original language.
+- Each guide now includes 17 console screenshots in its own language, including the sign-in page. Task text and project names stay in their original language.
 
 ## v0.3.2 · 2026-12-17
 

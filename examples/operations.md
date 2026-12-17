@@ -27,6 +27,8 @@ Open `http://127.0.0.1:8788` on the service host. Sign in as `admin`. For LAN ma
 
 ### First sign-in and password changes
 
+Choose English or Simplified Chinese on the sign-in page or under **Settings → General → Local preferences → Language**. The preference stays in this browser for this console origin. Apply or discard drafts before switching languages. Sign-out and session expiry return you to the sign-in page. Plain HTTP on the LAN still shows only a redacted summary.
+
 The initial password `888888` requests setup for a single browser. You must set a new password before you can access configuration, tasks or connectors. Confirm the device ID shown in **your own browser** from the service account on the server. The command below uses the same state directory as the first-run example. Adjust it if you used a different `--state-dir`.
 
 ```sh

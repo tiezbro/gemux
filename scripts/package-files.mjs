@@ -14,7 +14,7 @@ export const publicFiles = [
   'examples/omp/gemux.js', 'examples/hermes/plugin.yaml', 'examples/hermes/__init__.py',
   'examples/hermes/north.mjs', 'examples/hermes/README.md', 'examples/omp/README.md',
   ...['approve', 'checks', 'connections', 'connector', 'delegation-default', 'handoff', 'model', 'network',
-    'overview', 'pair', 'preferences', 'report', 'timeline', 'wizard', 'diagnostics', 'verification']
+    'overview', 'pair', 'preferences', 'report', 'timeline', 'wizard', 'diagnostics', 'verification', 'login']
     .flatMap(name => ['.png', '.en.png'].map(ext => 'assets/readme/' + name + ext)),
   ...['architecture', 'connections', 'delegation', 'session']
     .flatMap(name => ['.svg', '.zh-CN.svg'].map(ext => 'assets/readme/' + name + ext)),

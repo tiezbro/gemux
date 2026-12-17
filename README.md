@@ -34,7 +34,7 @@ Working in OMP on a remote Linux machine? Install gemux there and run gemux Host
 
 [![Connections shows the development machine, private network, browser and Gemini Web above four configuration panels](./assets/readme/connections.en.png)](./assets/readme/connections.en.png)
 
-*Remote setup in Connections. The English console screenshots use isolated demo data from a v0.3.2 server snapshot. Select an image to enlarge it.*
+*Remote setup in Connections. The English console screenshots use isolated demo data rendered by the v0.3.3 console. Select an image to enlarge it.*
 
 <a name="how"></a>
 
@@ -43,6 +43,7 @@ Working in OMP on a remote Linux machine? Install gemux there and run gemux Host
 | Capability | What gemux does |
 | --- | --- |
 | **Automated configuration** | One installation prompt guides your agent through environment checks, missing components, adapters and approved network routes. You sign in, confirm the device and authorize the app. The agent returns the console link and verification report to your session. |
+| **Bilingual console** | Choose English or Simplified Chinese before signing in. The console remembers your choice and returns to sign-in when you sign out. |
 | **Pair across networks** | Connect locally or discover the development machine through Tailscale. A paired Host reconnects automatically. Only Gemini MCP needs a public endpoint. |
 | **Move the browser and keep the chat** | Activating the new computer retires the old one. Reuse the same Google account and app. gemux verifies the conversation before the next turn. |
 | **Gemini takes the lead** | Gemini handles the edit, tests and checks it can perform. If the last step needs a local device, the caller takes just that step. |
@@ -199,7 +200,9 @@ When Gemini claims a task, it gets the capabilities available for that turn. A r
 
 ## Management console
 
-Open the [local console](http://127.0.0.1:8788/) or the development machine’s private Serve URL. Choose English or Simplified Chinese on the sign-in page or under **Settings → General → Language**. Signing out returns you to the sign-in page. This browser remembers your language choice.
+Open the [local console](http://127.0.0.1:8788/) or the development machine’s private Serve URL. Choose English or Simplified Chinese on the sign-in page or under **Settings → General → Local preferences → Language**. Signing out returns you to the sign-in page. This browser remembers your language choice.
+
+[![Sign in to gemux and choose the console language](./assets/readme/login.en.png)](./assets/readme/login.en.png)
 
 Overview shows jobs, branches and progress. Select a task to inspect completed steps, changed files and handoffs. The service and Host keep working after you close the console.
 
@@ -470,7 +473,7 @@ passwords, tokens, private MCP URLs or cookies in this conversation.
    Append /?page=connect&setup=1&focus=agent to the origin. Follow the current
    step with focus=network, host, browser, gemini or verify. If you cannot
    control my browser, give me a clickable link.
-   Help me confirm the browser and change the password on first sign-in.
+   Let me choose my language on the sign-in page. Help me confirm the browser and change the password on first sign-in.
 
 4. Install or reuse Ego Lite and the standalone Host for the browser computer.
    Check the Host's Ego Lite profile for Auto Tab Discard or similar extensions.
